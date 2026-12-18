@@ -35,7 +35,7 @@ public class MailInboxController {
     public record ProcessSelectedRequest(List<Long> ids) {}
     @DeleteMapping("/messages/{id}") public ResponseEntity<?> delete(@CookieValue(value=AuthController.COOKIE_NAME,required=false)String token,@PathVariable long id,HttpServletRequest request){if(!sameOrigin(request))return error(HttpStatus.FORBIDDEN,"请求来源无效");return withUser(token,u->{inbox.delete(u.email(),id);return Map.of("ok",true);});}
     private ResponseEntity<?> withUser(String token,Work work){try{Optional<LegacyUser> user=auth.authenticatedUser(token);if(user.isEmpty())return error(HttpStatus.UNAUTHORIZED,"请先登录");return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(work.run(user.get()));}catch(ValidationException e){return error(HttpStatus.BAD_REQUEST,e.getMessage());}catch(Exception e){return error(HttpStatus.INTERNAL_SERVER_ERROR,"邮件服务暂时不可用");}}
-    private boolean sameOrigin(HttpServletRequest request){String origin=request.getHeader("Origin");if(origin==null||origin.isBlank())return true;try{return request.getServerName().equalsIgnoreCase(URI.create(origin).getHost());}catch(Exception e){return false;}}
+    private boolean sameOrigin(HttpServletRequest request){return RequestOriginPolicy.isSameOrigin(request);}
     private ResponseEntity<Map<String,String>> error(HttpStatus status,String message){return ResponseEntity.status(status).cacheControl(CacheControl.noStore()).body(Map.of("message",message));}
     private interface Work{Object run(LegacyUser user)throws Exception;}public record AccountRequest(String email,String provider,String password){}
 }

@@ -115,12 +115,13 @@ public final class ScheduleAdvicePlanner {
         Item item = target.item;
         if (item.end == null || !item.end.isAfter(item.start) || Duration.between(target.start, target.end).toMinutes() < IDEAL_MINUTES) return null;
         LocalDateTime firstPossible = maximum(item.start, now);
+        LocalDateTime clampedEnd = minimum(item.end, firstPossible.plusDays(365));
         var day = firstPossible.toLocalDate();
-        while (!day.isAfter(item.end.toLocalDate())) {
+        while (!day.isAfter(clampedEnd.toLocalDate())) {
             LocalDateTime dayStart = day.atTime(WORK_START_HOUR, 0);
             LocalDateTime dayEnd = day.atTime(WORK_END_HOUR, 0);
             LocalDateTime cursor = maximum(item.start, firstPossible, dayStart);
-            LocalDateTime boundary = minimum(item.end, dayEnd);
+            LocalDateTime boundary = minimum(clampedEnd, dayEnd);
             if (boundary.isAfter(cursor.plusMinutes(IDEAL_MINUTES - 1))) {
                 for (Slot other : plans) {
                     if (other == target || other.item.equals(item)) continue;
@@ -151,10 +152,11 @@ public final class ScheduleAdvicePlanner {
     private String status(Item item, Set<Item> tight, Set<Item> conflicts) { return conflicts.contains(item) ? "conflict" : tight.contains(item) ? "tight" : "normal"; }
 
     private Slot findWorkingSlot(Item item, LocalDateTime start, LocalDateTime end, long minutes, List<Slot> occupied) {
+        LocalDateTime clampedEnd = minimum(end, start.plusDays(365));
         var day = start.toLocalDate();
-        while (!day.isAfter(end.toLocalDate())) {
+        while (!day.isAfter(clampedEnd.toLocalDate())) {
             LocalDateTime dailyStart = maximum(start, day.atTime(WORK_START_HOUR, 0));
-            LocalDateTime dailyEnd = minimum(end, day.atTime(WORK_END_HOUR, 0));
+            LocalDateTime dailyEnd = minimum(clampedEnd, day.atTime(WORK_END_HOUR, 0));
             if (!dailyEnd.isBefore(dailyStart.plusMinutes(minutes))) {
                 Slot slot = findSlot(item, dailyStart, dailyEnd, minutes, occupied);
                 if (slot != null) return slot;
@@ -165,11 +167,12 @@ public final class ScheduleAdvicePlanner {
     }
 
     private Slot findBestWorkingShortSlot(Item item, LocalDateTime start, LocalDateTime end, List<Slot> occupied) {
+        LocalDateTime clampedEnd = minimum(end, start.plusDays(365));
         Slot best = null;
         var day = start.toLocalDate();
-        while (!day.isAfter(end.toLocalDate())) {
+        while (!day.isAfter(clampedEnd.toLocalDate())) {
             LocalDateTime dailyStart = maximum(start, day.atTime(WORK_START_HOUR, 0));
-            LocalDateTime dailyEnd = minimum(end, day.atTime(WORK_END_HOUR, 0));
+            LocalDateTime dailyEnd = minimum(clampedEnd, day.atTime(WORK_END_HOUR, 0));
             if (dailyEnd.isAfter(dailyStart)) {
                 Slot candidate = findBestShortSlot(item, dailyStart, dailyEnd, occupied);
                 if (candidate != null && (best == null || Duration.between(candidate.start, candidate.end).toMinutes() > Duration.between(best.start, best.end).toMinutes())) best = candidate;

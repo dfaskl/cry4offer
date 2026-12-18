@@ -2,18 +2,42 @@
 import { computed, nextTick, onActivated, onDeactivated, onMounted, onUnmounted, ref, watch } from 'vue'
 import { api, ApiError } from './api'
 import { applicationProgressHealth, isScheduleOverdue, schedulePriorityTimestamp } from './applicationProgress'
+import { isFormalInterview } from './eventClassification'
 import { useJobTrackerStore, type JobApplication, type JobEvent } from './jobTrackerStore'
 import { confirmDialog } from './modalDialogs'
 import HomeScheduleCat from './HomeScheduleCat.vue'
 import WorkspaceSkeleton from './WorkspaceSkeleton.vue'
+import GroupHubModal, { type GroupOverview } from './GroupHubModal.vue'
 
 type Page = 'applications' | 'calendar' | 'mail' | 'stats'
 type TimelineEntry = { id: string; label: string; date: string; start: string; end: string; status: 'normal' | 'tight' | 'conflict'; flexible: boolean; showWindow: boolean; windowStart?: string; windowEnd?: string }
 type ScheduleAdvice = { summary: string; plans: string[]; timeline?: TimelineEntry[]; warnings?: string[]; conflicts: string[] }
-type SharedTimelineEvent = Record<string, unknown> & { id: string; type: string; title: string; startsAt: string; endsAt: string; company: string }
-type SharedTimelineUser = { email: string; displayName: string; events: SharedTimelineEvent[] }
+type SharedTimelineEvent = Record<string, unknown> & {
+  id: string
+  type: string
+  title: string
+  startsAt: string
+  endsAt: string
+  company: string
+  position?: string
+  location?: string
+  notes?: string
+}
+type SharedTimelineUser = {
+  email: string
+  displayName: string
+  events: SharedTimelineEvent[]
+  allEvents?: SharedTimelineEvent[]
+}
 type TeamTimelineEntry = { id: string; email: string; name: string; color: string; date: string; start: string; label: string; timestamp: number; conflict: boolean }
 type TeamConflict = { id: string; text: string }
+type HomeScheduleItem = JobEvent & {
+  _entryKey: string
+  _isOwn: boolean
+  _ownerEmail: string
+  _ownerName: string
+  _ownerColor: string
+}
 
 const emit = defineEmits<{ navigate: [page: Page, applicationId?: string, behavior?: 'detail' | 'focus'] }>()
 const store = useJobTrackerStore()
@@ -21,6 +45,7 @@ const message = ref('')
 const error = ref('')
 const busyId = ref('')
 const completingEventId = ref('')
+const lastCompletedEvent = ref<{ id: string; applicationId: string; isInterview: boolean; updatedAt: string } | null>(null)
 const scheduleNow = ref(Date.now())
 const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)')
 let scheduleClock: ReturnType<typeof setInterval> | null = null
@@ -44,6 +69,9 @@ const sharedTimelines = ref<SharedTimelineUser[]>([])
 const sharedGroupName = ref('')
 const sharedTimelinesLoading = ref(false)
 const sharedTimelinesNotice = ref('')
+const groupModalOpen = ref(false)
+const groupIncomingRequestCount = ref(0)
+const scheduleScope = ref<'all' | 'mine'>('all')
 let adviceTimer: ReturnType<typeof setTimeout> | null = null
 let messageTimer: ReturnType<typeof setTimeout> | null = null
 let homeViewActive = false
@@ -53,6 +81,7 @@ onActivated(() => {
   homeViewActive = true
   startScheduleClock()
   void loadSharedTimelines()
+  void loadGroupMeta()
 })
 onDeactivated(() => {
   homeViewActive = false
@@ -73,15 +102,80 @@ const eventsByApplication = computed(() => {
   return groups
 })
 
+const memberColors = ['#4f5bd5', '#2e8b6e', '#c27803', '#7c5cbf', '#2d7db8', '#b8536a', '#557b3b', '#8d6447']
+const isGroupMode = computed(() => Boolean(sharedGroupName.value) || sharedTimelines.value.length > 1)
+const currentUserEmail = computed(() => String(store.user.value?.email || '').trim().toLowerCase())
+const memberColorByEmail = computed(() => {
+  const map = new Map<string, string>()
+  sharedTimelines.value.forEach((user, index) => {
+    map.set(String(user.email || '').trim().toLowerCase(), memberColors[index % memberColors.length])
+  })
+  return map
+})
+
 const upcomingItems = computed(() =>
   store.events.value
     .filter(item => !item.completed && !item.missed && !item.abandoned && !isEnded(appFor(item)))
     .sort((a, b) => schedulePriorityTimestamp(a) - schedulePriorityTimestamp(b))
 )
-const recentSchedules = computed(() => upcomingItems.value)
+const ownScheduleItems = computed<HomeScheduleItem[]>(() => {
+  const email = currentUserEmail.value
+  const name = displayName(store.user.value?.displayName, store.user.value?.email || '')
+  const color = memberColorByEmail.value.get(email) || memberColors[0]
+  return upcomingItems.value.map(item => ({
+    ...item,
+    _entryKey: `own:${item.id}`,
+    _isOwn: true,
+    _ownerEmail: email,
+    _ownerName: name,
+    _ownerColor: color,
+  }))
+})
+const teammateScheduleItems = computed<HomeScheduleItem[]>(() => {
+  if (!isGroupMode.value) return []
+  const selfEmail = currentUserEmail.value
+  const result: HomeScheduleItem[] = []
+  sharedTimelines.value.forEach((user, index) => {
+    const email = String(user.email || '').trim().toLowerCase()
+    if (!email || email === selfEmail) return
+    const name = displayName(user.displayName, user.email)
+    const color = memberColors[index % memberColors.length]
+    const list = Array.isArray(user.allEvents) ? user.allEvents : (Array.isArray(user.events) ? user.events : [])
+    for (const event of list) {
+      result.push({
+        id: String(event.id),
+        applicationId: '',
+        type: String(event.type || ''),
+        title: String(event.title || ''),
+        startsAt: String(event.startsAt || ''),
+        endsAt: String(event.endsAt || ''),
+        company: String(event.company || ''),
+        position: String(event.position || ''),
+        location: String(event.location || ''),
+        notes: String(event.notes || ''),
+        completed: false,
+        missed: false,
+        abandoned: false,
+        _entryKey: `member:${email}:${event.id}`,
+        _isOwn: false,
+        _ownerEmail: email,
+        _ownerName: name,
+        _ownerColor: color,
+      })
+    }
+  })
+  return result
+})
+const recentSchedules = computed<HomeScheduleItem[]>(() => {
+  const combined = isGroupMode.value && scheduleScope.value === 'all'
+    ? [...ownScheduleItems.value, ...teammateScheduleItems.value]
+    : ownScheduleItems.value
+  return [...combined].sort((a, b) => schedulePriorityTimestamp(a) - schedulePriorityTimestamp(b))
+})
 const overdueSchedules = computed(() => recentSchedules.value.filter(scheduleOverdue))
+const ownOverdueCount = computed(() => upcomingItems.value.filter(scheduleOverdue).length)
 const scheduleStage = ref<HTMLElement | null>(null)
-const frozenSchedules = ref<JobEvent[] | null>(null)
+const frozenSchedules = ref<HomeScheduleItem[] | null>(null)
 const displayedSchedules = computed(() => frozenSchedules.value ?? recentSchedules.value)
 const displayedOverdue = computed(() => displayedSchedules.value.filter(scheduleOverdue))
 const scheduledGroups = computed(() => [
@@ -127,9 +221,59 @@ function focusOverdueSchedules() {
 }
 
 const nextScheduleId = computed(() =>
-  recentSchedules.value.find(event => !scheduleOverdue(event) && Number.isFinite(schedulePriorityTimestamp(event)))?.id
+  recentSchedules.value.find(event => !scheduleOverdue(event) && Number.isFinite(schedulePriorityTimestamp(event)))?._entryKey
 )
-const adviceCandidates = computed(() => upcomingItems.value)
+const adviceCandidates = computed(() => upcomingItems.value.filter(event => !scheduleOverdue(event)))
+const homeStats = computed(() => {
+  const apps = store.applications.value
+  const activeInterviews = apps.filter(item => !isEnded(item) && item.stage === '面试').length
+  const offers = apps.filter(item => item.stage === 'Offer' || item.status === '已通过').length
+  return {
+    totalApplications: apps.length,
+    pendingSchedules: upcomingItems.value.length,
+    overdueSchedules: ownOverdueCount.value,
+    activeInterviews,
+    offers,
+  }
+})
+const heroGreeting = computed(() => {
+  const hour = new Date(scheduleNow.value).getHours()
+  const period = hour < 6 ? '夜深了' : hour < 11 ? '早上好' : hour < 14 ? '中午好' : hour < 19 ? '下午好' : '晚上好'
+  const name = displayName(store.user.value?.displayName, store.user.value?.email || '')
+  return `${period}，${name}`
+})
+const todayMetaLabel = computed(() => {
+  const date = new Date(scheduleNow.value)
+  const weekdays = ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六']
+  return `${date.getMonth() + 1}月${date.getDate()}日 · ${weekdays[date.getDay()]}`
+})
+const nextOwnSchedule = computed(() =>
+  upcomingItems.value.find(event => !scheduleOverdue(event) && Number.isFinite(schedulePriorityTimestamp(event))) || null
+)
+const nextScheduleCountdown = computed(() => {
+  const event = nextOwnSchedule.value
+  if (!event) return ''
+  const target = parseTime(eventStart(event))
+  if (!Number.isFinite(target)) return ''
+  const diffMin = Math.round((target - scheduleNow.value) / 60_000)
+  if (diffMin <= 0) return '即将开始 / 进行中'
+  if (diffMin < 60) return `距开始 ${diffMin} 分钟`
+  const hours = Math.floor(diffMin / 60)
+  const mins = diffMin % 60
+  if (hours < 24) return mins > 0 ? `距开始 ${hours} 小时 ${mins} 分` : `距开始 ${hours} 小时`
+  const days = Math.floor(hours / 24)
+  return `${days} 天后`
+})
+function quickCreateApplication() {
+  store.requestNewApplication()
+  emit('navigate', 'applications')
+}
+function openOffersPage() {
+  window.location.hash = '/offers'
+}
+function scrollToSchedules() {
+  document.getElementById('my-schedule-title')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+}
 const adviceSignature = computed(() => JSON.stringify(adviceCandidates.value.map(event => ({
   id: event.id,
   company: eventCompany(event),
@@ -139,7 +283,6 @@ const adviceSignature = computed(() => JSON.stringify(adviceCandidates.value.map
   updatedAt: String(event.updatedAt || ''),
 }))))
 
-const memberColors = ['#4f5bd5', '#2e8b6e', '#c27803', '#7c5cbf', '#2d7db8', '#b8536a', '#557b3b', '#8d6447']
 const timelineMembers = computed(() =>
   sharedTimelines.value
     .map((user, index) => ({
@@ -201,7 +344,7 @@ const teamConflicts = computed(() => teamSchedule.value.conflicts)
 const adviceDisplaySummary = computed(() => {
   const aiSummary = String(scheduleAdvice.value?.summary || '').trim()
   if (aiSummary) return aiSummary
-  if (teamConflicts.value.length) return '小组日程存在接近时间段，请优先协调标出的冲突项。'
+  if (teamConflicts.value.length) return isGroupMode.value ? '小组日程存在接近时间段，请优先协调标出的冲突项。' : '近期日程存在接近时间段，请优先协调标出的冲突项。'
   return '当前待办节奏平稳，按时间顺序依次准备即可。'
 })
 
@@ -218,6 +361,7 @@ onMounted(() => {
   window.addEventListener('focus', updateScheduleClock)
   reducedMotion.addEventListener('change', stopScheduleMotion)
   void loadSharedTimelines()
+  void loadGroupMeta()
 })
 
 function pad(value: number) { return String(value).padStart(2, '0') }
@@ -231,6 +375,21 @@ function teamConflictTime(item: TeamTimelineEntry) {
   return match ? `${Number(match[1])}月${Number(match[2])}日 ${item.start}` : `${item.date} ${item.start}`
 }
 function displayName(name: string | undefined, email: string) { return String(name || '').trim() || String(email || '').split('@')[0] || '未命名用户' }
+
+async function loadGroupMeta() {
+  if (!store.user.value) return
+  try {
+    const result = await api<GroupOverview>('/api/poc/groups')
+    groupIncomingRequestCount.value = Array.isArray(result.incomingRequests) ? result.incomingRequests.length : 0
+  } catch {
+    groupIncomingRequestCount.value = 0
+  }
+}
+
+function handleGroupChanged() {
+  void loadSharedTimelines()
+  void loadGroupMeta()
+}
 
 async function loadSharedTimelines() {
   if (!store.user.value) return
@@ -331,7 +490,7 @@ async function generateScheduleAdvice(signature: string, attempt = 0, force = fa
     const advice = await api<ScheduleAdvice>('/api/poc/ai-sandbox/schedule-advice', { method: 'POST', body: JSON.stringify({ schedules }) })
     if (adviceSignature.value !== signature) return
     scheduleAdvice.value = advice
-    localStorage.setItem(adviceCacheKey(), JSON.stringify({ expiresAt: scheduleAdviceExpiry(), signature, advice }))
+    try { localStorage.setItem(adviceCacheKey(), JSON.stringify({ expiresAt: scheduleAdviceExpiry(), signature, advice })) } catch { /* ignore */ }
     if (force) message.value = '安排建议已更新'
   } catch (cause) {
     if (cause instanceof ApiError && cause.status === 429 && attempt < 2 && adviceSignature.value === signature) {
@@ -446,13 +605,76 @@ async function completeEvent(event: JobEvent) {
       frozenSchedules.value = null
     }
     if (store.user.value?.id === owner) {
-      message.value = '日程已标记完成'
+      lastCompletedEvent.value = {
+        id: event.id,
+        applicationId: String(event.applicationId || ''),
+        isInterview: isFormalInterview(event),
+        updatedAt: String(completed.updatedAt || event.updatedAt || ''),
+      }
+      message.value = isFormalInterview(event) ? '面试已完成，可顺手记录面经' : '日程已标记完成'
       void store.refresh(false, false, false)
     }
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : '更新日程失败'
   } finally {
     completingEventId.value = ''
+  }
+}
+
+async function abandonEvent(event: JobEvent) {
+  if (completingEventId.value === event.id || store.readOnly.value) return
+  if (!await confirmDialog(`确认将「${eventCompany(event)} · ${event.title || event.type || '未命名日程'}」标记为已放弃吗？`, {
+    title: '放弃日程',
+    confirmText: '确认放弃',
+    tone: 'warning',
+  })) return
+  completingEventId.value = event.id
+  error.value = ''
+  message.value = ''
+  lastCompletedEvent.value = null
+  try {
+    await api(`/api/poc/event-sandbox/events/${encodeURIComponent(event.id)}/resolution`, {
+      method: 'POST',
+      body: JSON.stringify({ action: 'abandon', expectedUpdatedAt: String(event.updatedAt || event.createdAt || '') }),
+    })
+    await store.refresh()
+    message.value = '日程已标记为已放弃'
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : '放弃日程失败'
+  } finally {
+    completingEventId.value = ''
+  }
+}
+
+async function undoLastCompleted() {
+  const target = lastCompletedEvent.value
+  if (!target) return
+  lastCompletedEvent.value = null
+  completingEventId.value = target.id
+  error.value = ''
+  message.value = ''
+  try {
+    await api(`/api/poc/event-sandbox/events/${encodeURIComponent(target.id)}/resolution`, {
+      method: 'POST',
+      body: JSON.stringify({ action: 'restore', expectedUpdatedAt: target.updatedAt }),
+    })
+    await store.refresh()
+    message.value = '已撤销完成，日程已恢复待办'
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : '撤销失败'
+  } finally {
+    completingEventId.value = ''
+  }
+}
+
+function openReviewForLastCompleted() {
+  const target = lastCompletedEvent.value
+  lastCompletedEvent.value = null
+  message.value = ''
+  if (target?.applicationId) {
+    emit('navigate', 'applications', target.applicationId, 'detail')
+  } else {
+    emit('navigate', 'calendar')
   }
 }
 
@@ -487,7 +709,15 @@ async function markRejected(item: JobApplication) {
 
 watch(message, value => {
   if (messageTimer) clearTimeout(messageTimer)
-  if (value) messageTimer = setTimeout(() => { if (message.value === value) message.value = '' }, 2600)
+  if (value) {
+    const duration = lastCompletedEvent.value ? 9000 : 2600
+    messageTimer = setTimeout(() => {
+      if (message.value === value) {
+        message.value = ''
+        lastCompletedEvent.value = null
+      }
+    }, duration)
+  }
 })
 
 function syncScheduleAdvice(signature: string) {
@@ -514,12 +744,102 @@ onUnmounted(() => {
   <WorkspaceSkeleton v-if="!store.initialized.value && store.loading.value" label="正在加载首页" layout="columns" :count="2" />
 
   <div v-else-if="store.user.value" class="home-dashboard">
-    <!-- Team Timeline -->
+    <!-- Asymmetric Bento Hero + 2x2 KPIs -->
+    <section class="home-bento-hero" aria-label="今日求职焦点与概览">
+      <div class="hero-focus-card">
+        <div class="hero-top-row">
+          <div class="hero-greeting">
+            <span class="hero-date-pill">{{ todayMetaLabel }}</span>
+            <h1>{{ heroGreeting }}</h1>
+          </div>
+          <div v-if="!store.readOnly.value" class="home-quick-actions">
+            <button type="button" class="primary-action quick-btn" @click="quickCreateApplication">
+              <AppIcon name="plus" :size="15" />
+              <span>新建投递</span>
+            </button>
+            <button type="button" class="secondary quick-btn" @click="emit('navigate', 'calendar')">
+              <AppIcon name="calendar" :size="15" />
+              <span>安排日程</span>
+            </button>
+          </div>
+        </div>
+
+        <div v-if="nextOwnSchedule" class="hero-next-spotlight">
+          <div class="spotlight-copy">
+            <div class="spotlight-badges">
+              <span class="spotlight-eyebrow">下一场焦点</span>
+              <span v-if="nextScheduleCountdown" class="spotlight-countdown">{{ nextScheduleCountdown }}</span>
+            </div>
+            <strong>{{ eventCompany(nextOwnSchedule) }} · {{ nextOwnSchedule.title || nextOwnSchedule.type || '未命名日程' }}</strong>
+            <p class="spotlight-meta">
+              <span>{{ eventDate(nextOwnSchedule).date }} {{ eventDate(nextOwnSchedule).time }}</span>
+              <span v-if="eventPosition(nextOwnSchedule)">· {{ eventPosition(nextOwnSchedule) }}</span>
+              <span v-if="String(nextOwnSchedule.location || '').trim()">· {{ nextOwnSchedule.location }}</span>
+            </p>
+          </div>
+          <div class="spotlight-actions">
+            <a
+              v-if="scheduleLocationLink(nextOwnSchedule.location)"
+              class="primary-action spotlight-link-btn"
+              :href="scheduleLocationLink(nextOwnSchedule.location)"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              <span>进入链接</span>
+              <AppIcon name="external-link" :size="14" />
+            </a>
+            <button type="button" class="secondary spotlight-detail-btn" @click="openApplicationDetail(nextOwnSchedule)">
+              查看详情
+            </button>
+          </div>
+        </div>
+        <div v-else class="hero-calm-state">
+          <span class="calm-badge"><AppIcon name="sparkles" :size="14" /></span>
+          <div>
+            <strong>当前节奏平稳，暂无紧迫待办</strong>
+            <p>可以整理近期投递记录、复盘面经，或探索新岗位机会。</p>
+          </div>
+        </div>
+      </div>
+
+      <div class="kpi-bento-grid">
+        <button type="button" class="kpi-card kpi-tone-applied" @click="emit('navigate', 'applications')">
+          <span class="kpi-icon"><AppIcon name="applications" :size="16" /></span>
+          <div class="kpi-copy">
+            <span>总投递</span>
+            <strong>{{ homeStats.totalApplications }}</strong>
+          </div>
+        </button>
+        <button type="button" class="kpi-card kpi-tone-pending" @click="scrollToSchedules">
+          <span class="kpi-icon"><AppIcon name="calendar" :size="16" /></span>
+          <div class="kpi-copy">
+            <span>待参加日程</span>
+            <strong>{{ homeStats.pendingSchedules }}<small v-if="homeStats.overdueSchedules" class="kpi-warn">含 {{ homeStats.overdueSchedules }} 过期</small></strong>
+          </div>
+        </button>
+        <button type="button" class="kpi-card kpi-tone-interview" @click="emit('navigate', 'applications')">
+          <span class="kpi-icon"><AppIcon name="sparkles" :size="16" /></span>
+          <div class="kpi-copy">
+            <span>面试进行中</span>
+            <strong>{{ homeStats.activeInterviews }}</strong>
+          </div>
+        </button>
+        <button type="button" class="kpi-card kpi-tone-offer" @click="openOffersPage">
+          <span class="kpi-icon"><AppIcon name="award" :size="16" /></span>
+          <div class="kpi-copy">
+            <span>已获 Offer</span>
+            <strong>{{ homeStats.offers }}</strong>
+          </div>
+        </button>
+      </div>
+    </section>
+
+    <!-- Team / Personal Timeline -->
     <section class="home-section team-timeline" aria-labelledby="team-timeline-title">
       <header class="section-head">
         <div class="section-head-main">
-          <h2 id="team-timeline-title">{{ sharedGroupName || '我的' }}日程时间轴</h2>
-          <div v-if="timelineMembers.length" class="member-legend" aria-label="成员图例">
+          <h2 id="team-timeline-title">{{ isGroupMode ? `${sharedGroupName || '协作小组'}日程时间轴` : '固定日程时间轴' }}</h2>
+          <div v-if="isGroupMode && timelineMembers.length" class="member-legend" aria-label="成员图例">
             <span v-for="member in timelineMembers" :key="member.email">
               <i :style="{ background: member.color }" aria-hidden="true"></i>
               <b>{{ member.name }}</b>
@@ -527,7 +847,18 @@ onUnmounted(() => {
             </span>
           </div>
         </div>
-        <span class="section-count">{{ timelineMembers.length }} 人 · {{ teamTimeline.length }} 项</span>
+        <div class="timeline-head-right">
+          <span class="section-count">{{ isGroupMode ? `${sharedTimelines.length} 人 · ${teamTimeline.length} 项` : `${teamTimeline.length} 项` }}</span>
+          <button
+            v-if="!store.readOnly.value"
+            type="button"
+            class="secondary group-entry-btn"
+            @click="groupModalOpen = true"
+          >
+            <span>{{ isGroupMode ? '管理小组' : '创建 / 加入小组' }}</span>
+            <span v-if="groupIncomingRequestCount > 0" class="group-pending-dot">{{ groupIncomingRequestCount }}</span>
+          </button>
+        </div>
       </header>
 
       <div v-if="teamTimeline.length" class="timeline-scroll">
@@ -547,7 +878,7 @@ onUnmounted(() => {
                 </span>
                 <time class="node-time">{{ item.start }}</time>
                 <div class="node-card">
-                  <strong>{{ item.name }}</strong>
+                  <strong v-if="isGroupMode">{{ item.name }}</strong>
                   <span>{{ item.label }}</span>
                 </div>
               </article>
@@ -564,9 +895,9 @@ onUnmounted(() => {
         </div>
       </div>
 
-      <p v-if="!teamTimeline.length && sharedTimelinesLoading" class="timeline-empty" role="status">正在加载小组日程…</p>
+      <p v-if="!teamTimeline.length && sharedTimelinesLoading" class="timeline-empty" role="status">{{ isGroupMode ? '正在加载小组日程…' : '正在加载日程时间轴…' }}</p>
       <p v-else-if="!teamTimeline.length && sharedTimelinesNotice" class="timeline-empty">{{ sharedTimelinesNotice }}</p>
-      <p v-else-if="!teamTimeline.length" class="timeline-empty">当前小组暂无待完成的固定时间日程</p>
+      <p v-else-if="!teamTimeline.length" class="timeline-empty">{{ isGroupMode ? '当前小组暂无待完成的固定时间日程' : '暂无待完成的固定时间日程' }}</p>
     </section>
 
     <!-- Schedule Advice -->
@@ -593,6 +924,9 @@ onUnmounted(() => {
 
       <p v-if="adviceNotice && !adviceLoading" class="advice-notice">{{ adviceNotice }}</p>
 
+      <ul v-if="scheduleAdvice?.plans?.length" class="advice-plans">
+        <li v-for="item in scheduleAdvice.plans" :key="item">{{ item }}</li>
+      </ul>
       <ul v-if="scheduleAdvice?.warnings?.length" class="advice-warnings">
         <li v-for="item in scheduleAdvice.warnings" :key="item">{{ item }}</li>
       </ul>
@@ -601,14 +935,18 @@ onUnmounted(() => {
       </ul>
     </section>
 
-    <!-- My Schedules (with pixel cat) -->
+    <!-- My / Group Schedules (with pixel cat) -->
     <section class="schedule-section" aria-labelledby="my-schedule-title">
       <header class="section-head">
         <div class="section-head-main">
-          <h2 id="my-schedule-title">近期日程</h2>
+          <h2 id="my-schedule-title">{{ isGroupMode && scheduleScope === 'all' ? '小组近期日程' : '近期日程' }}</h2>
           <button v-if="overdueSchedules.length" type="button" class="overdue-pill" @click="focusOverdueSchedules">
             {{ overdueSchedules.length }} 项已过期
           </button>
+          <div v-if="isGroupMode" class="schedule-scope-toggle" role="group" aria-label="近期日程展示范围">
+            <button type="button" :class="{ active: scheduleScope === 'all' }" @click="scheduleScope = 'all'">全部成员</button>
+            <button type="button" :class="{ active: scheduleScope === 'mine' }" @click="scheduleScope = 'mine'">仅看自己</button>
+          </div>
         </div>
         <span class="section-count">{{ recentSchedules.length }} 项待完成</span>
       </header>
@@ -619,11 +957,11 @@ onUnmounted(() => {
         <template v-if="displayedSchedules.length">
           <div v-for="group in scheduledGroups" :key="group.id" class="schedule-group">
             <h3 v-if="displayedOverdue.length" :id="group.id" class="schedule-group-title" tabindex="-1">{{ group.title }}</h3>
-            <div v-for="event in group.events" :key="event.id" class="schedule-entry" :data-schedule-id="event.id">
+            <div v-for="event in group.events" :key="event._entryKey" class="schedule-entry" :data-schedule-id="event._isOwn ? event.id : event._entryKey">
               <article
                 class="schedule-card"
-                :inert="dissolvingEventId === event.id"
-                :class="{ 'is-overdue': scheduleOverdue(event), 'is-next': event.id === nextScheduleId }"
+                :inert="event._isOwn && dissolvingEventId === event.id"
+                :class="{ 'is-overdue': scheduleOverdue(event), 'is-next': event._entryKey === nextScheduleId, 'is-teammate': !event._isOwn }"
               >
                 <div class="schedule-date" :class="{ 'is-range': eventDate(event).range }">
                   <div class="date-block">
@@ -642,8 +980,12 @@ onUnmounted(() => {
 
                 <div class="schedule-body">
                   <div class="schedule-title-row">
+                    <span v-if="isGroupMode" class="schedule-owner-chip" :class="{ 'is-self': event._isOwn }">
+                      <i :style="{ background: event._ownerColor }" aria-hidden="true"></i>
+                      <span>{{ event._isOwn ? '我' : event._ownerName }}</span>
+                    </span>
                     <strong>{{ eventCompany(event) }} · {{ event.title || event.type || '未命名日程' }}</strong>
-                    <span v-if="event.id === nextScheduleId" class="next-tag">下一场</span>
+                    <span v-if="event._entryKey === nextScheduleId" class="next-tag">下一场</span>
                     <span v-if="scheduleOverdue(event)" class="overdue-tag">已过期</span>
                   </div>
 
@@ -666,7 +1008,7 @@ onUnmounted(() => {
                   <p v-if="String(event.notes || '').trim()" class="schedule-note">{{ event.notes }}</p>
                 </div>
 
-                <div class="schedule-actions">
+                <div v-if="event._isOwn" class="schedule-actions">
                   <button
                     v-if="appFor(event)"
                     class="secondary icon-button"
@@ -687,6 +1029,16 @@ onUnmounted(() => {
                     <AppIcon name="edit" :size="16" />
                   </button>
                   <button
+                    class="warning-button icon-button"
+                    type="button"
+                    :disabled="completingEventId === event.id || store.readOnly.value"
+                    :aria-label="`放弃日程：${event.title || event.type || '未命名日程'}`"
+                    title="标记放弃"
+                    @click="abandonEvent(event)"
+                  >
+                    <AppIcon name="ban" :size="16" />
+                  </button>
+                  <button
                     class="success-button icon-button"
                     type="button"
                     :disabled="completingEventId === event.id || store.readOnly.value"
@@ -696,6 +1048,9 @@ onUnmounted(() => {
                   >
                     <AppIcon name="check" :size="16" />
                   </button>
+                </div>
+                <div v-else class="schedule-actions teammate-readonly">
+                  <span>同组日程</span>
                 </div>
               </article>
             </div>
@@ -766,7 +1121,11 @@ onUnmounted(() => {
   </section>
 
   <div v-if="message || error || store.error.value" class="home-toasts">
-    <p v-if="message" class="feedback success">{{ message }}</p>
+    <p v-if="message" class="feedback success">
+      <span>{{ message }}</span>
+      <button v-if="lastCompletedEvent" type="button" class="secondary toast-action-btn" @click="undoLastCompleted">撤销</button>
+      <button v-if="lastCompletedEvent?.isInterview" type="button" class="primary-action toast-action-btn" @click="openReviewForLastCompleted">去写面经</button>
+    </p>
     <p v-if="error || store.error.value" class="feedback danger" role="alert">
       <span>{{ error || store.error.value }}</span>
       <button v-if="error" type="button" class="toast-dismiss" aria-label="关闭提示" @click="error = ''">
@@ -774,6 +1133,7 @@ onUnmounted(() => {
       </button>
     </p>
   </div>
+  <GroupHubModal :open="groupModalOpen" @close="groupModalOpen = false" @changed="handleGroupChanged" />
 </template>
 
 <style scoped src="./ProductHome.css"></style>

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import WorkspaceSkeleton from './WorkspaceSkeleton.vue'
-import { computed, nextTick, onBeforeUnmount, onDeactivated, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, reactive, ref, watch } from 'vue'
 import { api, apiCached, ApiError } from './api'
 import { type JobApplication, useJobTrackerStore } from './jobTrackerStore'
 import BaseSelect from './BaseSelect.vue'
@@ -174,6 +174,10 @@ onMounted(async () => {
   await store.initialize()
   await Promise.all([checkStatus(), loadInbox(true)])
 })
+onActivated(() => {
+  void checkStatus()
+  void store.refreshMailInbox(false, false, true)
+})
 onBeforeUnmount(() => {
   disposed = true
   window.clearTimeout(moreMailActionsCloseTimer)
@@ -182,11 +186,19 @@ onBeforeUnmount(() => {
   recognitionRequest?.abort()
 })
 onDeactivated(() => {
+  if (batch.value && !processingBatch.value) batch.value = null
+  for (const id of [...pendingMail.keys()]) {
+    if (!processingMailIds.has(id)) pendingMail.delete(id)
+  }
   closeMoreMailActions()
   recognitionDetailsDialog.value?.close()
 })
 function closeMoreMailActions() {
   window.clearTimeout(moreMailActionsCloseTimer)
+  if (batch.value?.all && !processingBatch.value) {
+    batch.value = null
+    showProcessNotice('已取消“全部标为已处理”')
+  }
   moreMailActionsOpen.value = false
 }
 function enterMoreMailActions(event: PointerEvent) {
@@ -196,10 +208,11 @@ function enterMoreMailActions(event: PointerEvent) {
 }
 function leaveMoreMailActions(event: PointerEvent) {
   if (event.pointerType !== 'mouse') return
+  if (batch.value?.all) return
   const menu = event.currentTarget as HTMLElement
   window.clearTimeout(moreMailActionsCloseTimer)
   moreMailActionsCloseTimer = window.setTimeout(() => {
-    if (!menu.querySelector(':focus-visible')) closeMoreMailActions()
+    if (!batch.value?.all && !menu.querySelector(':focus-visible')) closeMoreMailActions()
   }, 140)
 }
 function toggleMoreMailActions(event: MouseEvent) {
@@ -212,6 +225,7 @@ function toggleMoreMailActions(event: MouseEvent) {
   }
 }
 function leaveMoreMailActionsFocus(event: FocusEvent) {
+  if (batch.value?.all) return
   const menu = event.currentTarget as HTMLElement
   if (!(event.relatedTarget instanceof Node && menu.contains(event.relatedTarget)) && !menu.matches(':hover')) closeMoreMailActions()
 }
@@ -418,6 +432,20 @@ function applicationPayload(item?: JobApplication) {
   const eventType=result.noticeType==='其他'||result.noticeType==='未通过'?'其他':result.noticeType
   return {...payload,scheduleType:eventType,scheduleTitle:result.scheduleTitle.trim()||result.noticeType||'邮件通知',scheduleStartsAt:apiTime(result.startsAt),scheduleEndsAt:timeMode.value==='range'?apiTime(result.endsAt):'',scheduleLocation:result.location.trim(),scheduleNotes:result.notes.trim()}
 }
+async function markMailProcessedAfterSave(processedId: number | null) {
+  if (!processedId) return true
+  try {
+    await api(`/api/poc/mail-inbox/messages/${processedId}/processed`, { method: 'PATCH' })
+    inbox.value.messages = inbox.value.messages.filter(mail => mail.id !== processedId)
+    inbox.value.pendingCount = Math.max(0, inbox.value.pendingCount - 1)
+    selectedMailId.value = null
+    void store.refreshMailInbox(false, false, true)
+    return true
+  } catch (cause) {
+    error.value = `已录入投递与日程，但自动标为已处理失败：${failure(cause, '请手动点击对勾标记')}`
+    return false
+  }
+}
 async function saveResult() {
   if (saving.value || !hasResult.value) return
   if (duplicateEvent.value && duplicateNote.value.length > 4000) { scheduleError.value = '合并备注超过 4000 字，请缩短新备注或选择其他方式。'; return }
@@ -435,7 +463,8 @@ async function saveResult() {
     if (terminalNotice.value && matched) {
       const payload = { ...applicationPayload(matched), stage: '已结束', status: terminalStatus.value }
       await api<{ application: JobApplication }>(`/api/poc/application-sandbox/applications/${encodeURIComponent(matched.id)}`, { method: 'PUT', body: JSON.stringify(payload) })
-      await store.refresh()
+      await markMailProcessedAfterSave(selectedMailId.value)
+      await store.refresh(false, true, true, true)
       mailBody.value = ''; hasResult.value = false; selectedApplicationId.value = ''
       void openStep('inbox', true)
       message.value = `已将 ${matched.company} · ${matched.position} 标记为${terminalStatus.value}，未创建日程`
@@ -465,12 +494,7 @@ async function saveResult() {
         location: result.location.trim(), notes: result.notes.trim(), expectedUpdatedAt: ''
       }) })
     }
-    const processedId = selectedMailId.value
-    if (processedId) {
-      await api(`/api/poc/mail-inbox/${processedId}/process`, { method: 'POST' }).catch(() => { /* ignore */ })
-      selectedMailId.value = null
-      void store.refreshMailInbox(false, false, true)
-    }
+    await markMailProcessedAfterSave(selectedMailId.value)
     await store.refresh()
     mailBody.value = ''; hasResult.value = false; selectedApplicationId.value = ''
     void openStep('inbox', true)
@@ -544,7 +568,10 @@ function preventImplicitSubmit(event: KeyboardEvent) {
               </template>
             </article>
           </div>
-          <div v-if="!syncing&&!visibleMail.length" class="inbox-empty">{{inbox.accounts.length?'暂无待处理邮件':'请先在个人主页连接 QQ 或网易邮箱'}}</div>
+          <div v-if="!syncing&&!visibleMail.length" class="inbox-empty">
+            <template v-if="inbox.accounts.length">暂无待处理邮件</template>
+            <template v-else>尚未连接邮箱，<a href="#/profile">前往个人主页连接 QQ / 网易邮箱 →</a></template>
+          </div>
         </div>
         <div v-if="selectingMail" class="mail-batch-bar">
           <button v-if="selectingMail && !batch" class="secondary compact-btn" type="button" title="选择当前列表中的邮件"
@@ -561,7 +588,10 @@ function preventImplicitSubmit(event: KeyboardEvent) {
       <section class="card compose-panel" :inert="saving">
         <div class="panel-title"><div><span class="step">1</span><h3 ref="composeHeading" tabindex="-1">粘贴通知正文</h3></div><button class="secondary icon-button compact-icon" type="button" :disabled="!mailBody" aria-label="清空通知正文" title="清空正文" @click="mailBody = ''"><AppIcon name="broom" :size="15" /></button></div>
         <textarea v-model="mailBody" maxlength="100000" rows="18" placeholder="将笔试、面试、测评或 Offer 通知完整粘贴到这里……" />
-        <div v-if="status && !status.callsEnabled" class="service-unavailable">{{ status.message || '邮件识别服务当前不可用' }}</div>
+        <div v-if="status && !status.callsEnabled" class="service-unavailable">
+          <span>{{ status.message || '邮件识别服务当前不可用' }}</span>
+          <a href="#/profile">前往个人主页检查 AI 配置 →</a>
+        </div>
         <button class="primary-action recognize-btn" :disabled="recognizing || checkingStatus || !status?.callsEnabled || !mailBody.trim()" :aria-busy="recognizing" @click="recognize"><span v-if="recognizing" class="recognition-spinner" aria-hidden="true"></span><AppIcon v-else name="sparkles" :size="15" /><span>{{ recognizing ? '正在识别…' : checkingStatus ? '正在检查服务…' : '开始识别' }}</span></button>
       </section>
 

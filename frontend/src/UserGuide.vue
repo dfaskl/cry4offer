@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from 'vue'
 
-type Page = 'home' | 'applications' | 'calendar' | 'mail' | 'stats' | 'interview-summary' | 'profile'
+type Page = 'home' | 'applications' | 'calendar' | 'mail' | 'stats' | 'interview-summary' | 'offers' | 'profile'
 const props = defineProps<{ closeRequest?: number }>()
 const emit = defineEmits<{ navigate: [page: Page]; close: [] }>()
 
@@ -9,49 +9,61 @@ const steps = [
   {
     id: 'setup',
     title: '完成基础配置',
-    summary: '在个人主页补充简历、配置大模型 API 与连接邮箱，后续可自动识别招聘通知并生成个性化面试总结。',
+    summary: '在个人主页配置大模型 API、连接邮箱与（可选）维护简历，即可开启自动识别招聘邮件与面试考点总结。',
     actionLabel: '前往个人主页',
     target: 'profile' as Page,
     items: [
-      { icon: 'file-text', title: '我的简历', path: '个人主页 → 我的简历', desc: '填写教育、实习和项目经历，让面试总结结合真实背景归类考点。' },
-      { icon: 'sparkles', title: '大模型 API', path: '个人主页 → 大模型 API', desc: '配置 DeepSeek 或 OpenAI 兼容密钥，开启邮件识别与考点讲解。' },
+      { icon: 'sparkles', title: '大模型 API', path: '个人主页 → 大模型 API', desc: '配置 DeepSeek 或 OpenAI 兼容密钥，开启邮件识别、Offer 提取与考点讲解。' },
       { icon: 'mail', title: '邮箱接入', path: '个人主页 → 邮件配置', desc: '使用客户端授权码连接 QQ 或网易邮箱，自动同步招聘邮件。' },
+      { icon: 'file-text', title: '我的简历（可选）', path: '个人主页 → 我的简历', desc: '无简历也可直接汇总通用八股；补充实习和项目经历后可自动关联项目考点。' },
     ],
   },
   {
     id: 'applications',
     title: '维护投递记录与日程',
-    summary: '集中记录每家公司的岗位进度，关联面试、笔试、测评日程后，系统会自动计算当前所处阶段。',
+    summary: '集中记录每家公司的岗位进度，支持按阶段计数筛选、排序与批量管理；关联日程后自动推导当前阶段。',
     actionLabel: '前往投递记录',
     target: 'applications' as Page,
     items: [
-      { icon: 'applications', title: '统一阶段阶梯', path: '投递记录', desc: '按「仅投递 → 测评 → 笔试 → 面试 → Offer / 已结束」自动推进与回退。' },
-      { icon: 'calendar', title: '月历与待办视图', path: '日程', desc: '在月历视图中直观查看时间点与时间段安排，并可直接新建或标记完成。' },
-      { icon: 'home', title: '首页排程建议', path: '首页', desc: '查看小组日程时间轴、冲突提醒、近期日程与超时待确认岗位。' },
+      { icon: 'applications', title: '自动阶段阶梯与批量管理', path: '投递记录', desc: '按「仅投递 → 测评 → 笔试 → 面试 → Offer / 已结束」自动推进，支持批量归档与排序切换。' },
+      { icon: 'calendar', title: '月历与待办视图', path: '日程', desc: '在月历视图中直观查看时间点与截止时间段安排，所有下拉框支持搜索过滤。' },
+      { icon: 'home', title: '首页概览与快捷新建', path: '首页', desc: '顶部查看关键数字与快捷新建，查看排程建议、超时待确认岗位与面试后一键写面经。' },
     ],
   },
   {
     id: 'mail',
     title: '智能识别招聘邮件',
-    summary: '同步收件箱或直接粘贴通知正文，一键提取公司、岗位、时间与会议链接，核对后自动录入。',
+    summary: '同步收件箱或直接粘贴通知正文，一键提取公司、岗位、时间与会议链接，核对录入后自动标记为已处理。',
     actionLabel: '前往邮件识别',
     target: 'mail' as Page,
     items: [
       { icon: 'mail', title: '收件箱直选', path: '邮件识别 · 左栏', desc: '查看待处理邮件原文，一键带入识别栏；录入完成后自动标为已处理。' },
-      { icon: 'sparkles', title: '结构化提取', path: '邮件识别 · 中栏', desc: '自动识别测评、笔试、面试、Offer 与结束通知，兼容时间点与截止时间段。' },
-      { icon: 'check-circle', title: '匹配已有投递', path: '邮件识别 · 右栏', desc: '自动匹配已有公司岗位追加日程，避免重复创建记录。' },
+      { icon: 'sparkles', title: '结构化提取', path: '邮件识别 · 中栏', desc: '自动识别测评、笔试、面试、Offer 与结束通知，兼容固定时间与截止窗口。' },
+      { icon: 'check-circle', title: '匹配已有投递', path: '邮件识别 · 右栏', desc: '智能匹配已有公司岗位追加日程，避免重复创建记录。' },
     ],
   },
   {
     id: 'review',
     title: '沉淀面试回顾与复习',
-    summary: '面试完成后在日程编辑中记录面试官问题，在「面试总结」页按项目与八股归类并生成详细讲解。',
+    summary: '面试完成后记录面试官问题，在「面试总结」页按项目与八股归类讲解，支持搜索、遮挡自测与导出 Markdown。',
     actionLabel: '前往面试总结',
     target: 'interview-summary' as Page,
     items: [
       { icon: 'edit', title: '记录面试回顾', path: '日程 / 投递详情', desc: '在已完成日程中单独保存面试问题清单，与日程备注互不干扰。' },
-      { icon: 'layers', title: '增量归纳考点', path: '面试总结', desc: '按项目经历与通用知识点合并相近问法，保留原始问法与出现频次。' },
-      { icon: 'stats', title: '复盘转化数据', path: '统计', desc: '跟踪 12 个月投递趋势、阶段分布与各渠道面试转化表现。' },
+      { icon: 'layers', title: '遮挡自测与导出', path: '面试总结', desc: '支持 Markdown 代码块渲染、按关键词搜题、遮挡答案自测与一键导出复习文档。' },
+      { icon: 'stats', title: '转化漏斗与渠道复盘', path: '统计', desc: '跟踪 12 个月投递趋势、累计转化漏斗与各渠道进面率表现。' },
+    ],
+  },
+  {
+    id: 'offers-mcp',
+    title: 'Offer 对比、MCP 与备份',
+    summary: '拿到多个 Offer 时可量化对比税后总包、双边公积金与时薪；也支持接入外部 AI Agent（MCP）与导出 Excel/JSON 备份。',
+    actionLabel: '前往 Offer 对比',
+    target: 'offers' as Page,
+    items: [
+      { icon: 'award', title: 'Offer 量化对比', path: 'Offer 对比', desc: '支持 AI 识别录用邮件、克隆备选方案、税后+双边公积金与工作制时薪折算。' },
+      { icon: 'sparkles', title: 'MCP 工具接入', path: '个人主页 → MCP 访问', desc: '生成带权限作用域的只读或读写令牌，让 Claude/Cursor 等 AI 助手直接读写求职进度。' },
+      { icon: 'download', title: 'Excel 导出与云端备份', path: '个人主页 → 数据与备份', desc: '导出含投递、时间线、面经与 Offer 的多表 Excel，或在清空前自动保留云端快照与简历。' },
     ],
   },
 ]

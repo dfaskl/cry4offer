@@ -10,7 +10,11 @@ import tarfile
 import tempfile
 import unittest
 
-helper_path = Path(sys.argv.pop(1)).resolve()
+helper_path = (
+    Path(sys.argv.pop(1)).resolve()
+    if len(sys.argv) > 1 and not sys.argv[1].startswith('-') and Path(sys.argv[1]).is_file()
+    else Path(__file__).with_name('server-backup.py').resolve()
+)
 spec = importlib.util.spec_from_file_location('server_backup', helper_path)
 backup = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(backup)

@@ -219,6 +219,44 @@ public class AdminController {
         }
     }
 
+    @PatchMapping("/groups/{id}/creator")
+    public ResponseEntity<?> setGroupCreator(
+        @CookieValue(value = AuthController.COOKIE_NAME, required = false) String token,
+        @PathVariable long id,
+        @RequestBody(required = false) GroupCreatorRequest body,
+        HttpServletRequest request
+    ) {
+        if (!sameOrigin(request)) return error(HttpStatus.FORBIDDEN, "请求来源无效");
+        if (body == null || body.userId() == null) return error(HttpStatus.BAD_REQUEST, "请选择要指定的组长");
+        try {
+            Optional<LegacyUser> user = authController.authenticatedUser(token);
+            if (user.isEmpty()) return error(HttpStatus.UNAUTHORIZED, "请先登录");
+            return ok(adminService.setGroupCreator(user.get().email(), id, body.userId()));
+        } catch (Exception exception) {
+            return mapException("set-group-creator", exception);
+        }
+    }
+
+    @PostMapping("/users/{id}/reminders")
+    public ResponseEntity<?> sendReminder(
+        @CookieValue(value = AuthController.COOKIE_NAME, required = false) String token,
+        @PathVariable long id,
+        @RequestBody(required = false) SendReminderRequest body,
+        HttpServletRequest request
+    ) {
+        if (!sameOrigin(request)) return error(HttpStatus.FORBIDDEN, "请求来源无效");
+        if (body == null || body.missingItems() == null || body.missingItems().isEmpty()) {
+            return error(HttpStatus.BAD_REQUEST, "请至少选择一项需要提醒的配置");
+        }
+        try {
+            Optional<LegacyUser> user = authController.authenticatedUser(token);
+            if (user.isEmpty()) return error(HttpStatus.UNAUTHORIZED, "请先登录");
+            return ok(adminService.sendConfigReminder(user.get().email(), id, body.missingItems(), body.note()));
+        } catch (Exception exception) {
+            return mapException("send-reminder", exception);
+        }
+    }
+
     @PatchMapping("/users/{id}/group")
     public ResponseEntity<?> assignGroup(
         @CookieValue(value = AuthController.COOKIE_NAME, required = false) String token,
@@ -297,6 +335,8 @@ public class AdminController {
     public record UserStateRequest(Boolean disabled) {}
     public record DisplayNameRequest(String displayName) {}
     public record GroupRequest(String name) {}
+    public record GroupCreatorRequest(Long userId) {}
     public record GroupAssignmentRequest(Long groupId) {}
+    public record SendReminderRequest(java.util.List<String> missingItems, String note) {}
     public record DeleteUserRequest(String confirmEmail) {}
 }

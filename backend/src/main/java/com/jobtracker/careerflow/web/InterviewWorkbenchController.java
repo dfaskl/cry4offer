@@ -89,14 +89,28 @@ public class InterviewWorkbenchController {
         catch (Exception exception) { return mapException("summarize stream", exception); }
         if (user.isEmpty()) return error(HttpStatus.UNAUTHORIZED, "请先登录");
 
-        SseEmitter emitter = new SseEmitter(3_600_000L);
-        Thread.startVirtualThread(() -> {
-            AtomicBoolean finished = new AtomicBoolean();
+        SseEmitter emitter = new SseEmitter(1_800_000L);
+        Object sendLock = new Object();
+        AtomicBoolean finished = new AtomicBoolean();
+        java.util.concurrent.atomic.AtomicReference<Thread> workerRef = new java.util.concurrent.atomic.AtomicReference<>();
+        Runnable cancelStream = () -> {
+            finished.set(true);
+            Thread worker = workerRef.get();
+            if (worker != null) worker.interrupt();
+        };
+        emitter.onCompletion(cancelStream);
+        emitter.onTimeout(cancelStream);
+        emitter.onError(ignored -> cancelStream.run());
+
+        Thread worker = Thread.startVirtualThread(() -> {
             Thread heartbeat = Thread.startVirtualThread(() -> {
                 while (!finished.get()) {
                     try {
                         Thread.sleep(15_000L);
-                        if (!finished.get()) emitter.send(SseEmitter.event().comment("keep-alive"));
+                        if (finished.get()) return;
+                        synchronized (sendLock) {
+                            if (!finished.get()) emitter.send(SseEmitter.event().comment("keep-alive"));
+                        }
                     } catch (InterruptedException exception) {
                         Thread.currentThread().interrupt();
                         return;
@@ -104,28 +118,45 @@ public class InterviewWorkbenchController {
                 }
             });
             try {
-                emitter.send(SseEmitter.event().name("progress").data(Map.of("message", "正在连接 AI 并分析面试问题…")));
+                synchronized (sendLock) {
+                    if (!finished.get()) emitter.send(SseEmitter.event().name("progress").data(Map.of("message", "正在连接 AI 并分析面试问题…")));
+                }
                 workbench.summarizeStreaming(user.get().email(), update -> {
+                    if (finished.get() || Thread.currentThread().isInterrupted()) {
+                        throw new StreamDisconnectedException(new IllegalStateException("Client disconnected"));
+                    }
                     try {
                         String eventName = update.path("type").asText("question");
                         update.remove("type");
-                        emitter.send(SseEmitter.event().name(eventName).data(update));
+                        synchronized (sendLock) {
+                            if (finished.get()) throw new IllegalStateException("Client disconnected");
+                            emitter.send(SseEmitter.event().name(eventName).data(update));
+                        }
                     }
                     catch (Exception exception) { throw new StreamDisconnectedException(exception); }
                 }, force);
-                emitter.send(SseEmitter.event().name("complete").data(Map.of("saved", true)));
-                emitter.complete();
+                synchronized (sendLock) {
+                    if (finished.compareAndSet(false, true)) {
+                        emitter.send(SseEmitter.event().name("complete").data(Map.of("saved", true)));
+                        emitter.complete();
+                    }
+                }
             } catch (Exception exception) {
-                if (!(exception instanceof StreamDisconnectedException))
+                if (!(exception instanceof StreamDisconnectedException) && !finished.get())
                     LOGGER.warn("Interview workbench stream failed", exception);
-                try { emitter.send(SseEmitter.event().name("error").data(Map.of("message", streamErrorMessage(exception)))); }
-                catch (Exception ignored) { /* The client may have closed the stream. */ }
-                emitter.complete();
+                synchronized (sendLock) {
+                    if (finished.compareAndSet(false, true)) {
+                        try { emitter.send(SseEmitter.event().name("error").data(Map.of("message", streamErrorMessage(exception)))); }
+                        catch (Exception ignored) { /* The client may have closed the stream. */ }
+                        try { emitter.complete(); } catch (Exception ignored) { }
+                    }
+                }
             } finally {
                 finished.set(true);
                 heartbeat.interrupt();
             }
         });
+        workerRef.set(worker);
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
             .header("X-Accel-Buffering", "no").body(emitter);
     }

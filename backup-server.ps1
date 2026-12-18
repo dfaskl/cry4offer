@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param(
     [string]$Server = 'zhoujiajun@10.12.152.159',
-    [string]$RemoteDirectory = '/home/zhoujiajun/jobTracker',
+    [string]$RemoteDirectory = '/home/zhoujiajun/cry4offer',
     [string]$IdentityFile = (Join-Path $env:USERPROFILE '.ssh\jobtracker_server'),
     [string]$BackupDirectory = '',
     [switch]$DatabaseOnly

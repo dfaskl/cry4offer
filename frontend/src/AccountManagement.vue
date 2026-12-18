@@ -3,8 +3,10 @@ import { computed, nextTick, reactive, ref, watch } from 'vue'
 import AppIcon from './AppIcon.vue'
 import { api } from './api'
 import { useJobTrackerStore, type User } from './jobTrackerStore'
+import GroupHubModal from './GroupHubModal.vue'
 
 const store = useJobTrackerStore()
+const groupModalOpen = ref(false)
 const profile = reactive({ displayName: '', avatar: '' })
 const password = reactive({ current: '', next: '', confirm: '' })
 const savingProfile = ref(false)
@@ -200,9 +202,9 @@ function resetPasswordForm() { password.current = ''; password.next = ''; passwo
 
     <form class="account-form" @submit.prevent="saveProfile">
       <label class="field-group">
-        <span>昵称</span>
+        <span>昵称 / 用户名</span>
         <input v-model.trim="profile.displayName" maxlength="32" autocomplete="nickname" required :placeholder="defaultName">
-        <small>用于首页问候、小组日程与个人主页展示。</small>
+        <small>用户名全站不可重名，用于首页、小组日程与个人主页展示。</small>
       </label>
 
       <div class="form-submit-row">
@@ -217,6 +219,14 @@ function resetPasswordForm() { password.current = ''; password.next = ''; passwo
     <p v-if="profileError" class="danger" role="alert">{{ profileError }}</p>
 
     <div class="security-divider">
+      <div class="security-row">
+        <div>
+          <strong>协作小组</strong>
+          <small>创建小组、搜索申请加入、审批成员或退出当前小组。</small>
+        </div>
+        <button type="button" class="secondary" @click="groupModalOpen = true">管理小组</button>
+      </div>
+
       <div class="security-row">
         <div>
           <strong>登录密码</strong>
@@ -278,6 +288,8 @@ function resetPasswordForm() { password.current = ''; password.next = ''; passwo
       </form>
     </div>
   </dialog>
+
+  <GroupHubModal :open="groupModalOpen" @close="groupModalOpen = false" />
 </template>
 
 <style scoped>

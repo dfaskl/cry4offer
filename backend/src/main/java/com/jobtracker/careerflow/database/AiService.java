@@ -88,7 +88,7 @@ public class AiService {
         if (!sandbox.enabled()) message = "独立测试数据库写入未开启";
         else if (!encryptionConfigured) message = "尚未配置 ENCRYPTION_KEY";
         else if (!callsRequested) message = "AI 外部调用未开启";
-        else message = "测试库 AI 配置与邮件识别已开启";
+        else message = "AI 配置与邮件识别已开启";
         return new AiStatus(sandbox.enabled(), encryptionConfigured, callsRequested, callsEnabled, message);
     }
 
@@ -187,7 +187,7 @@ public class AiService {
             long userId = sandboxUserId(connection, email);
             config = configRow(connection, userId)
                 .filter(value -> value.encryptedApiKey() != null)
-                .orElseThrow(() -> new AiValidationException("请先在测试库配置大模型 API"));
+                .orElseThrow(() -> new AiValidationException("请先在「个人主页 → AI 配置」中设置大模型 API Key"));
         }
         requireEncryption();
         String apiKey = crypto.decrypt(
@@ -956,13 +956,13 @@ public class AiService {
         }
         String noticeType = enumValue(optional(result, "noticeType", 20), NOTICE_TYPES, "其他");
         String stage = enumValue(optional(result, "suggestedStage", 20), STAGES, "已投递");
-        if (isAiInterview(mailBody)) {
+        String scheduleTitle = optional(result, "scheduleTitle", 160);
+        String status = enumValue(optional(result, "suggestedStatus", 20), STATUSES, "等待结果");
+        if (shouldClassifyAsAiAssessment(noticeType, stage, status, scheduleTitle, mailBody)) {
             noticeType = "测评";
             stage = "测评";
         }
-        String scheduleTitle = optional(result, "scheduleTitle", 160);
         if (scheduleTitle.isEmpty()) scheduleTitle = noticeType;
-        String status = enumValue(optional(result, "suggestedStatus", 20), STATUSES, "等待结果");
         if ("其他".equals(noticeType) && ("Offer".equals(stage) || "已通过".equals(status))) {
             stage = "已投递";
             status = "等待结果";
@@ -973,10 +973,42 @@ public class AiService {
         );
     }
 
-    private boolean isAiInterview(String mailBody) {
+    private boolean shouldClassifyAsAiAssessment(
+        String noticeType, String stage, String status, String scheduleTitle, String mailBody
+    ) {
+        if ("未通过".equals(noticeType) || "Offer".equals(noticeType)
+            || "已结束".equals(stage) || "Offer".equals(stage)
+            || "未通过".equals(status) || "已通过".equals(status)) {
+            return false;
+        }
+        if (isAiInterview(scheduleTitle)) return true;
+        if (!isAiInterview(mailBody)) return false;
+        if (!"面试".equals(noticeType) && !"其他".equals(noticeType) && !"测评".equals(noticeType)) return false;
+        return !isHumanInterviewTitle(scheduleTitle) && !isPastAiInterviewContext(mailBody);
+    }
+
+    private boolean isAiInterview(String text) {
+        if (text == null || text.isBlank()) return false;
+        String compact = text.replaceAll("\\s+", "").toLowerCase(Locale.ROOT);
+        return compact.contains("ai面试") || compact.contains("智能面试");
+    }
+
+    private boolean isHumanInterviewTitle(String scheduleTitle) {
+        if (scheduleTitle == null || scheduleTitle.isBlank()) return false;
+        String compact = scheduleTitle.replaceAll("\\s+", "").toLowerCase(Locale.ROOT);
+        return compact.contains("一面") || compact.contains("二面") || compact.contains("三面")
+            || compact.contains("四面") || compact.contains("初面") || compact.contains("复面")
+            || compact.contains("终面") || compact.contains("hr面") || compact.contains("技术面")
+            || compact.contains("主管面") || compact.contains("业务面") || compact.contains("群面")
+            || compact.contains("线下面");
+    }
+
+    private boolean isPastAiInterviewContext(String mailBody) {
         if (mailBody == null || mailBody.isBlank()) return false;
         String compact = mailBody.replaceAll("\\s+", "").toLowerCase(Locale.ROOT);
-        return compact.contains("ai面试") || compact.contains("智能面试");
+        return compact.contains("通过ai面试") || compact.contains("ai面试已通过") || compact.contains("ai面试通过")
+            || compact.contains("通过智能面试") || compact.contains("智能面试已通过") || compact.contains("智能面试通过")
+            || compact.contains("完成ai面试") || compact.contains("完成智能面试");
     }
     private Optional<ConfigRow> configRow(Connection connection, long userId) throws Exception {
         try (PreparedStatement statement = connection.prepareStatement(
@@ -1000,7 +1032,7 @@ public class AiService {
         )) {
             statement.setString(1, email == null ? "" : email.trim().toLowerCase(Locale.ROOT));
             try (ResultSet result = statement.executeQuery()) {
-                if (!result.next()) throw new AiValidationException("测试库中没有当前账号");
+                if (!result.next()) throw new AiValidationException("未找到当前账号信息");
                 return result.getLong(1);
             }
         }

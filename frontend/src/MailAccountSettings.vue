@@ -2,6 +2,7 @@
 import { nextTick, onMounted, reactive, ref } from 'vue'
 import AppIcon from './AppIcon.vue'
 import { api } from './api'
+import { useJobTrackerStore } from './jobTrackerStore'
 import BaseSelect from './BaseSelect.vue'
 import { formatShanghaiDateTime } from './shanghaiTime'
 import { confirmDialog } from './modalDialogs'
@@ -9,6 +10,7 @@ import { confirmDialog } from './modalDialogs'
 type Account = { id: number; email: string; provider: string; lastSyncedAt: string; lastError: string }
 type Inbox = { accounts: Account[]; messages: unknown[] }
 
+const store = useJobTrackerStore()
 const accounts = ref<Account[]>([])
 const loading = ref(false)
 const message = ref('')
@@ -36,6 +38,7 @@ async function save() {
     form.password = ''
     message.value = '邮箱已连接，之后收到的新邮件会进入收集箱'
     await load()
+    void store.refreshMailInbox(false, false, true)
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : '邮箱连接失败'
   } finally {
@@ -51,6 +54,7 @@ async function remove(account: Account) {
   try {
     await api(`/api/poc/mail-inbox/accounts/${account.id}`, { method: 'DELETE' })
     await load()
+    void store.refreshMailInbox(false, false, true)
     message.value = '邮箱已移除'
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : '移除邮箱失败'

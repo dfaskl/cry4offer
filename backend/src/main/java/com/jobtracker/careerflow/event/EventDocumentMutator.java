@@ -130,11 +130,20 @@ public class EventDocumentMutator {
     }
 
     private void collapseCompletedRange(ObjectNode event, String completedAt) {
+        String startsAt = text(event, "startsAt");
         String endsAt = text(event, "endsAt");
         if (endsAt.isEmpty()) return;
-        event.put("completionOriginalStartsAt", text(event, "startsAt"));
+        event.put("completionOriginalStartsAt", startsAt);
         event.put("completionOriginalEndsAt", endsAt);
-        event.put("startsAt", completedAt);
+        String collapsedAt = completedAt;
+        if (startsAt.length() >= 10 && endsAt.length() >= 10 && startsAt.substring(0, 10).equals(endsAt.substring(0, 10))) {
+            collapsedAt = startsAt;
+        } else if (!startsAt.isEmpty() && completedAt.compareTo(startsAt) < 0) {
+            collapsedAt = startsAt;
+        } else if (completedAt.compareTo(endsAt) > 0) {
+            collapsedAt = endsAt;
+        }
+        event.put("startsAt", collapsedAt);
         event.remove("endsAt");
     }
 
@@ -171,7 +180,7 @@ public class EventDocumentMutator {
         for (JsonNode item : document.events()) events.add(view(requireObject(item, "日程不是 JSON 对象")));
         events.sort(Comparator.comparing(EventView::recordAt).thenComparing(EventView::id));
         int total = events.size();
-        List<EventView> visible = total > maximum ? List.copyOf(events.subList(0, maximum)) : List.copyOf(events);
+        List<EventView> visible = total > maximum ? selectVisibleEvents(events, maximum) : List.copyOf(events);
         List<ApplicationOption> applications = new ArrayList<>();
         for (JsonNode item : document.applications()) {
             ObjectNode application = requireObject(item, "投递记录不是 JSON 对象");
@@ -181,6 +190,17 @@ public class EventDocumentMutator {
             ));
         }
         return new EventPage(visible, List.copyOf(applications), total, total > maximum);
+    }
+
+    private List<EventView> selectVisibleEvents(List<EventView> events, int maximum) {
+        List<EventView> prioritized = new ArrayList<>(events);
+        prioritized.sort(Comparator
+            .comparing((EventView event) -> event.completed() || event.missed() || event.abandoned())
+            .thenComparing(EventView::recordAt, Comparator.reverseOrder())
+            .thenComparing(EventView::id, Comparator.reverseOrder()));
+        List<EventView> kept = new ArrayList<>(prioritized.subList(0, maximum));
+        kept.sort(Comparator.comparing(EventView::recordAt).thenComparing(EventView::id));
+        return List.copyOf(kept);
     }
 
     private BusinessDocument document(String json) throws Exception {
@@ -204,8 +224,13 @@ public class EventDocumentMutator {
         String endsAt = optional(input.endsAt(), 16);
         if (!endsAt.isEmpty()) {
             endsAt = time(endsAt, "结束时间");
-            if (!parse(endsAt).isAfter(parse(startsAt))) {
+            LocalDateTime parsedStart = parse(startsAt);
+            LocalDateTime parsedEnd = parse(endsAt);
+            if (!parsedEnd.isAfter(parsedStart)) {
                 throw new ValidationException("结束时间必须晚于开始时间");
+            }
+            if (parsedEnd.isAfter(parsedStart.plusDays(365))) {
+                throw new ValidationException("结束时间不能晚于开始时间超过 365 天");
             }
         }
         return new EventInput(

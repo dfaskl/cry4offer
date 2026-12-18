@@ -24,6 +24,33 @@ let highlightTimer = 0
 let lastFocusedId = ''
 let pendingFocusId = ''
 const stageFilter = ref('全部')
+const VIEW_MODE_KEY = 'careerflow:applications:view-mode'
+function readInitialViewMode(): 'list' | 'board' {
+  try { return localStorage.getItem(VIEW_MODE_KEY) === 'board' ? 'board' : 'list' } catch { return 'list' }
+}
+const viewMode = ref<'list' | 'board'>(readInitialViewMode())
+function setViewMode(mode: 'list' | 'board') {
+  viewMode.value = mode
+  try { localStorage.setItem(VIEW_MODE_KEY, mode) } catch { /* ignore */ }
+}
+const monogramPalette = ['#5b5fef', '#2e8b6e', '#d97706', '#8b5cf6', '#2563eb', '#db2777', '#0d9488', '#ea580c']
+function companyMonogram(company: unknown) {
+  const clean = String(company || '').trim()
+  const char = clean ? clean.slice(0, 1).toUpperCase() : '企'
+  let hash = 0
+  for (let i = 0; i < clean.length; i++) hash = ((hash << 5) - hash + clean.charCodeAt(i)) | 0
+  const color = monogramPalette[Math.abs(hash) % monogramPalette.length]
+  return { char, color }
+}
+const sortBy = ref<'default' | 'appliedDesc' | 'latestDesc' | 'waitDesc'>('default')
+const sortOptions = [
+  { value: 'default', label: '智能排序' },
+  { value: 'appliedDesc', label: '最新投递' },
+  { value: 'latestDesc', label: '最近动态' },
+  { value: 'waitDesc', label: '等待最久' },
+]
+const batchMode = ref(false)
+const batchSelectedIds = ref<string[]>([])
 const selected = ref<JobApplication | null>(null)
 const editing = ref(false)
 const eventEditor = ref(false)
@@ -94,7 +121,22 @@ async function focusApplicationInList() {
 }
 const listTime = ref(Date.now())
 let listClock: number | undefined
-onMounted(() => { void loadCompanyLinks() })
+function onGlobalKeydown(event: KeyboardEvent) {
+  if (event.key !== 'Escape') return
+  if (officialLinkEditing.value) {
+    event.preventDefault()
+    closeOfficialLinkEditor()
+    return
+  }
+  if (selected.value && !editing.value && !eventEditor.value) {
+    event.preventDefault()
+    selected.value = null
+  }
+}
+onMounted(() => {
+  void loadCompanyLinks()
+  window.addEventListener('keydown', onGlobalKeydown)
+})
 onActivated(() => {
   listTime.value = Date.now()
   listClock = window.setInterval(() => { listTime.value = Date.now() }, 30_000)
@@ -109,7 +151,10 @@ function stopApplicationView() {
   pendingFocusId = ''
 }
 onDeactivated(stopApplicationView)
-onBeforeUnmount(stopApplicationView)
+onBeforeUnmount(() => {
+  stopApplicationView()
+  window.removeEventListener('keydown', onGlobalKeydown)
+})
 
 const eventsByApplication = computed(() => {
   const grouped = new Map<string, JobEvent[]>()
@@ -139,18 +184,148 @@ const applicationRows = computed(() => {
     return {
       item, tone, applied, rank: currentStageRank(item),
       pending, latest: Number.isFinite(latest) ? latest : applied,
+      hasInterview: hasInterviewProgress(item, events),
+      stageKind: stageCategory(item),
       searchText: Object.values(item).join(' ').toLowerCase(),
       health: health(item, events, now),
       nodes: flow(item, events, now),
     }
-  }).sort((a,b) => (a.pending === b.pending ? 0 : a.pending - b.pending)
-    || a.rank - b.rank || b.latest - a.latest || b.applied - a.applied
-    || String(a.item.id).localeCompare(String(b.item.id), 'zh-CN'))
+  }).sort((a, b) => {
+    if (sortBy.value === 'appliedDesc') {
+      return b.applied - a.applied || b.latest - a.latest || String(a.item.id).localeCompare(String(b.item.id), 'zh-CN')
+    }
+    if (sortBy.value === 'latestDesc') {
+      return b.latest - a.latest || b.applied - a.applied || String(a.item.id).localeCompare(String(b.item.id), 'zh-CN')
+    }
+    if (sortBy.value === 'waitDesc') {
+      return (b.health?.days ?? -1) - (a.health?.days ?? -1) || b.applied - a.applied || String(a.item.id).localeCompare(String(b.item.id), 'zh-CN')
+    }
+    return (a.pending === b.pending ? 0 : a.pending - b.pending)
+      || a.rank - b.rank || b.latest - a.latest || b.applied - a.applied
+      || String(a.item.id).localeCompare(String(b.item.id), 'zh-CN')
+  })
 })
+function matchesCategory(row: (typeof applicationRows.value)[number], tone: string) {
+  if (tone === 'offer') return row.tone === 'offer'
+  if (tone === 'stopped') return row.tone === 'stopped'
+  if (row.tone === 'offer' || row.tone === 'stopped') return false
+  if (tone === 'pending') return Number.isFinite(row.pending)
+  if (tone === 'interview') return row.item.stage === '面试' || row.hasInterview
+  if (tone === 'assessment') return row.stageKind === '测评' || row.stageKind === '笔试'
+  if (tone === 'applied') return row.stageKind === '仅投递' && !row.hasInterview
+  return row.tone === tone
+}
+const categoryCounts = computed<Record<string, number>>(() => {
+  const counts: Record<string, number> = {}
+  for (const cat of applicationCategories) {
+    counts[cat.tone] = applicationRows.value.filter(row => matchesCategory(row, cat.tone)).length
+  }
+  return counts
+})
+const previewStage = computed(() => {
+  if (form.status === '已通过') return 'Offer'
+  if (['未通过', '已放弃', '已结束'].includes(form.status)) return '已结束'
+  if (!selected.value) return '已投递'
+  const events = selectedEvents.value.filter(e => !e.abandoned)
+  if (events.some(e => e.type === 'Offer')) return 'Offer'
+  if (events.some(e => isFormalInterview(e))) return '面试'
+  if (events.some(e => e.type === '笔试')) return '笔试'
+  if (events.some(e => e.type === '测评')) return '测评'
+  return '已投递'
+})
+function toggleBatchMode() {
+  batchMode.value = !batchMode.value
+  batchSelectedIds.value = []
+}
+function toggleBatchItem(id: string) {
+  if (batchSelectedIds.value.includes(id)) {
+    batchSelectedIds.value = batchSelectedIds.value.filter(item => item !== id)
+  } else {
+    batchSelectedIds.value = [...batchSelectedIds.value, id]
+  }
+}
+function toggleBatchSelectAll() {
+  const visibleIds = filtered.value.map(row => row.item.id)
+  if (visibleIds.length && visibleIds.every(id => batchSelectedIds.value.includes(id))) {
+    batchSelectedIds.value = []
+  } else {
+    batchSelectedIds.value = visibleIds
+  }
+}
+async function runBatchStatus(status: '未通过' | '已放弃') {
+  const targets = store.applications.value.filter(item => batchSelectedIds.value.includes(item.id))
+  if (!targets.length) return
+  const confirmed = await confirmDialog(`确认将选中的 ${targets.length} 条投递批量标记为「${status}」吗？`, {
+    title: `批量标记${status}`,
+    confirmText: '确认标记',
+    tone: 'warning',
+  })
+  if (!confirmed) return
+  busy.value = true; error.value = ''; message.value = ''
+  let succeeded = 0
+  try {
+    for (const item of targets) {
+      await api(`/api/poc/application-sandbox/applications/${encodeURIComponent(item.id)}`, {
+        method: 'PUT',
+        body: JSON.stringify({
+          company: item.company || '',
+          position: item.position || '',
+          city: item.city || '',
+          channel: item.channel || '其他',
+          appliedDate: item.appliedDate || today(),
+          notes: item.notes || '',
+          stage: '已结束',
+          status,
+          expectedUpdatedAt: item.updatedAt || '',
+        }),
+      })
+      succeeded += 1
+    }
+    batchSelectedIds.value = []
+    batchMode.value = false
+    await store.refresh()
+    message.value = `已将 ${succeeded} 条投递标记为${status}`
+  } catch (cause) {
+    await store.refresh()
+    error.value = `已处理 ${succeeded}/${targets.length} 条，中途出错：${cause instanceof Error ? cause.message : '操作失败'}`
+  } finally {
+    busy.value = false
+  }
+}
+async function runBatchDelete() {
+  const targets = store.applications.value.filter(item => batchSelectedIds.value.includes(item.id))
+  if (!targets.length) return
+  const confirmed = await confirmDialog(`确认批量删除选中的 ${targets.length} 条投递及其关联日程吗？`, {
+    title: '批量删除投递',
+    confirmText: '确认删除',
+    tone: 'danger',
+  })
+  if (!confirmed) return
+  busy.value = true; error.value = ''; message.value = ''
+  let succeeded = 0
+  try {
+    for (const item of targets) {
+      await api(`/api/poc/application-sandbox/applications/${encodeURIComponent(item.id)}`, {
+        method: 'DELETE',
+        body: JSON.stringify({ expectedUpdatedAt: item.updatedAt || '' }),
+      })
+      succeeded += 1
+    }
+    batchSelectedIds.value = []
+    batchMode.value = false
+    await store.refresh()
+    message.value = `已批量删除 ${succeeded} 条投递及关联日程`
+  } catch (cause) {
+    await store.refresh()
+    error.value = `已删除 ${succeeded}/${targets.length} 条，中途出错：${cause instanceof Error ? cause.message : '删除失败'}`
+  } finally {
+    busy.value = false
+  }
+}
 const filtersMatch = computed(() => {
   const keyword = query.value.trim().toLowerCase()
   const category = applicationCategories.find(entry => entry.label === stageFilter.value)
-  return applicationRows.value.filter(row => (!category || row.tone === category.tone)
+  return applicationRows.value.filter(row => (!category || matchesCategory(row, category.tone))
     && (!keyword || row.searchText.includes(keyword)))
 })
 const filtered = computed(() => {
@@ -167,6 +342,13 @@ watch([query, stageFilter], () => {
   }
 }, { flush: 'sync' })
 const visibleRows = computed(() => filtered.value.slice(0, visibleCount.value))
+const kanbanColumns = computed(() => [
+  { id: 'applied', title: '投递 / 待日程', tone: 'pending', rows: filtered.value.filter(r => r.tone === 'applied' || r.tone === 'pending') },
+  { id: 'assessment', title: '测评 / 笔试', tone: 'assessment', rows: filtered.value.filter(r => r.tone === 'assessment') },
+  { id: 'interview', title: '面试推进中', tone: 'interview', rows: filtered.value.filter(r => r.tone === 'interview') },
+  { id: 'offer', title: 'Offer / 已通过', tone: 'offer', rows: filtered.value.filter(r => r.tone === 'offer') },
+  { id: 'stopped', title: '未通过 / 已结束', tone: 'stopped', rows: filtered.value.filter(r => r.tone === 'stopped') },
+])
 watch([() => props.focusApplicationId, () => filtered.value.some(row => row.item.id === props.focusApplicationId)], ([id, found]) => {
   if (!id) { lastFocusedId = ''; return }
   if (found) void focusApplicationInList()
@@ -308,7 +490,7 @@ async function normalizeApplication(){
   busy.value=true;error.value='';message.value=''
   try{
     const result=await api<Record<string,unknown>&{changes:string[];warnings:string[]}>('/api/poc/ai-sandbox/normalize-application',{method:'POST',body:JSON.stringify({application:form})})
-    Object.assign(form,{company:String(result.company||form.company),position:String(result.position||form.position),city:String(result.city||form.city),channel:String(result.channel||form.channel),stage:String(result.stage||form.stage),status:String(result.status||form.status),notes:String(result.notes??form.notes)})
+    Object.assign(form,{company:String(result.company||form.company),position:String(result.position||form.position),city:String(result.city||form.city),channel:String(result.channel||form.channel),status:String(result.status||form.status),notes:String(result.notes??form.notes)})
     aiChanges.value=Array.isArray(result.changes)?result.changes:[];aiWarnings.value=Array.isArray(result.warnings)?result.warnings:[]
     message.value='AI 建议已填入表单，请核对后保存'
   }catch(cause){error.value=cause instanceof Error?cause.message:'AI 规范失败'}finally{busy.value=false}
@@ -332,7 +514,15 @@ async function saveCompanyOfficialLink(){
 }
 async function saveApplication(){
   if(!selected.value)applyOfficialCompany()
-  if(!selected.value){const duplicate=store.applications.value.find(item=>String(item.company||'').trim().toLowerCase()===form.company.trim().toLowerCase()&&String(item.position||'').trim().toLowerCase()===form.position.trim().toLowerCase());if(duplicate){error.value='已存在相同公司和岗位的投递记录，请直接编辑原记录或为其追加日程';return}}
+  if(!selected.value){
+    const matches=store.applications.value.filter(item=>String(item.company||'').trim().toLowerCase()===form.company.trim().toLowerCase()&&String(item.position||'').trim().toLowerCase()===form.position.trim().toLowerCase())
+    const activeDuplicate=matches.find(item=>stageCategory(item)!=='已结束')
+    if(activeDuplicate){error.value='已存在相同公司和岗位的进行中投递，请直接编辑原记录或为其追加日程';return}
+    if(matches.length){
+      const proceed=await confirmDialog(`已存在 ${matches.length} 条已结束的「${form.company.trim()} · ${form.position.trim()}」投递记录，确认作为新的复投记录创建吗？`,{title:'确认复投',confirmText:'继续新建',tone:'neutral'})
+      if(!proceed)return
+    }
+  }
   busy.value=true;error.value='';message.value=''
   try{
     const current=selected.value
@@ -419,13 +609,23 @@ async function removeEvent(item:JobEvent){
 
     <div v-if="store.user.value" class="toolbar">
       <div class="application-filter-stack">
-        <div class="application-filter-fields">
-          <AppIcon name="search" :size="15" class="search-icon" />
-          <input v-model="query" type="search" aria-label="在当前筛选范围内搜索投递记录" placeholder="搜索公司、岗位、地点、渠道或备注">
+        <div class="application-filter-row">
+          <div class="application-filter-fields">
+            <AppIcon name="search" :size="15" class="search-icon" />
+            <input v-model="query" type="search" aria-label="在当前筛选范围内搜索投递记录" placeholder="搜索公司、岗位、地点、渠道或备注">
+          </div>
+          <div class="application-filter-tools">
+            <div class="view-mode-switch" role="group" aria-label="切换投递视图">
+              <button type="button" :class="{ active: viewMode === 'list' }" @click="setViewMode('list')">列表</button>
+              <button type="button" :class="{ active: viewMode === 'board' }" @click="setViewMode('board')">看板</button>
+            </div>
+            <BaseSelect v-model="sortBy" class="sort-select" :options="sortOptions" :searchable="false" aria-label="投递排序方式" />
+            <button v-if="!store.readOnly.value && store.applications.value.length" type="button" class="secondary batch-toggle-btn" :class="{ active: batchMode }" @click="toggleBatchMode">{{ batchMode ? '退出批量' : '批量管理' }}</button>
+          </div>
         </div>
         <div class="application-stage-tabs" role="group" aria-label="投递阶段筛选">
-          <button type="button" :aria-pressed="stageFilter==='全部'" :class="{active:stageFilter==='全部'}" @click="stageFilter='全部'">全部</button>
-          <button v-for="category in applicationCategories" :key="category.label" type="button" :aria-pressed="stageFilter===category.label" :class="{active:stageFilter===category.label}" @click="stageFilter=category.label"><i class="stage-dot" :class="category.tone" aria-hidden="true"></i>{{category.label}}</button>
+          <button type="button" :aria-pressed="stageFilter==='全部'" :class="{active:stageFilter==='全部'}" @click="stageFilter='全部'">全部<span class="tab-count">{{ applicationRows.length }}</span></button>
+          <button v-for="category in applicationCategories" :key="category.label" type="button" :aria-pressed="stageFilter===category.label" :class="{active:stageFilter===category.label}" @click="stageFilter=category.label"><i class="stage-dot" :class="category.tone" aria-hidden="true"></i>{{category.label}}<span class="tab-count">{{ categoryCounts[category.tone] || 0 }}</span></button>
         </div>
       </div>
       <aside class="application-heatmap" aria-label="月度投递数量热力图">
@@ -443,11 +643,66 @@ async function removeEvent(item:JobEvent){
   </div>
 </Teleport>
 <section class="card workspace">
+  <div v-if="batchMode && store.user.value" class="batch-bar" role="region" aria-label="批量操作栏">
+    <span class="batch-summary">已选 <strong>{{ batchSelectedIds.length }}</strong> / {{ filtered.length }} 条</span>
+    <div class="batch-actions">
+      <button type="button" class="secondary batch-btn" :disabled="busy || !filtered.length" @click="toggleBatchSelectAll">{{ filtered.length && filtered.every(r => batchSelectedIds.includes(r.item.id)) ? '取消全选' : '全选当前' }}</button>
+      <button type="button" class="secondary batch-btn" :disabled="busy || !batchSelectedIds.length" @click="runBatchStatus('未通过')">标为未通过</button>
+      <button type="button" class="secondary batch-btn" :disabled="busy || !batchSelectedIds.length" @click="runBatchStatus('已放弃')">标为已放弃</button>
+      <button type="button" class="danger-outline batch-btn" :disabled="busy || !batchSelectedIds.length" @click="runBatchDelete">批量删除</button>
+    </div>
+  </div>
   <WorkspaceSkeleton v-if="!store.initialized.value && store.loading.value" label="正在加载投递记录" :count="4" />
+  <div v-else-if="store.user.value&&filtered.length&&viewMode==='board'" class="kanban-board" role="region" aria-label="投递进度看板">
+    <section v-for="col in kanbanColumns" :key="col.id" class="kanban-column" :class="`tone-${col.tone}`">
+      <header class="kanban-col-head">
+        <span class="kanban-col-title">
+          <i class="stage-dot" :class="col.tone" aria-hidden="true"></i>
+          <strong>{{ col.title }}</strong>
+        </span>
+        <span class="kanban-col-count">{{ col.rows.length }}</span>
+      </header>
+      <div class="kanban-col-cards">
+        <article
+          v-for="row in col.rows"
+          :key="row.item.id"
+          class="kanban-card"
+          :class="[`tone-${row.tone}`, { 'is-batch-selected': batchMode && batchSelectedIds.includes(row.item.id) }]"
+          tabindex="0"
+          role="button"
+          @click="batchMode ? toggleBatchItem(row.item.id) : (selected = row.item)"
+          @keydown.enter.self="batchMode ? toggleBatchItem(row.item.id) : (selected = row.item)"
+        >
+          <div class="kanban-card-top">
+            <span class="company-monogram" :style="{ '--mono-color': companyMonogram(row.item.company).color }" aria-hidden="true">
+              {{ companyMonogram(row.item.company).char }}
+            </span>
+            <div class="kanban-card-title">
+              <strong>{{ text(row.item.company, '未填写公司') }}</strong>
+              <span>{{ text(row.item.position, '未填写岗位') }}</span>
+            </div>
+            <input v-if="batchMode" type="checkbox" class="batch-checkbox" :checked="batchSelectedIds.includes(row.item.id)" @click.stop="toggleBatchItem(row.item.id)" />
+          </div>
+          <div class="kanban-card-tags">
+            <small v-if="String(row.item.city||'').trim()">{{ row.item.city }}</small>
+            <small v-if="String(row.item.channel||'').trim()">{{ row.item.channel }}</small>
+            <em v-if="row.health" :class="`health-${row.health?.tone}`">{{ row.health?.label }} · {{ row.health?.days }}天</em>
+          </div>
+          <div v-if="row.nodes.length" class="kanban-card-foot">
+            <span>{{ row.nodes[row.nodes.length - 1]?.label }}</span>
+            <time>{{ row.nodes[row.nodes.length - 1]?.at }}</time>
+          </div>
+        </article>
+        <p v-if="!col.rows.length" class="kanban-empty">暂无记录</p>
+      </div>
+    </section>
+  </div>
   <div v-else-if="store.user.value&&filtered.length" ref="applicationGrid" class="grid" :style="{ '--flow-slots': flowSlots }">
-    <article v-for="row in visibleRows" :key="row.item.id" v-memo="[row, highlightedApplicationId === row.item.id]" :data-application-id="row.item.id" tabindex="0" role="button" class="application" :class="[`tone-${row.tone}`, { 'application-arrival': highlightedApplicationId === row.item.id }]" @click="selected=row.item" @keydown.enter.self="selected=row.item" @keydown.space.self.prevent="selected=row.item">
+    <article v-for="row in visibleRows" :key="row.item.id" v-memo="[row, highlightedApplicationId === row.item.id, batchMode, batchSelectedIds.includes(row.item.id)]" :data-application-id="row.item.id" tabindex="0" role="button" class="application" :class="[`tone-${row.tone}`, { 'application-arrival': highlightedApplicationId === row.item.id, 'is-batch-selected': batchMode && batchSelectedIds.includes(row.item.id) }]" @click="batchMode ? toggleBatchItem(row.item.id) : (selected = row.item)" @keydown.enter.self="batchMode ? toggleBatchItem(row.item.id) : (selected = row.item)" @keydown.space.self.prevent="batchMode ? toggleBatchItem(row.item.id) : (selected = row.item)">
       <div class="application-overview">
         <div class="application-title">
+          <input v-if="batchMode" type="checkbox" class="batch-checkbox" :checked="batchSelectedIds.includes(row.item.id)" :aria-label="`勾选 ${row.item.company} ${row.item.position}`" @click.stop="toggleBatchItem(row.item.id)" />
+          <span class="company-monogram" :style="{ '--mono-color': companyMonogram(row.item.company).color }" aria-hidden="true">{{ companyMonogram(row.item.company).char }}</span>
           <strong>{{text(row.item.company,'未填写公司')}}</strong>
           <span class="position">{{text(row.item.position,'未填写岗位')}}</span>
           <small v-if="String(row.item.city||'').trim()">{{row.item.city}}</small>
@@ -456,7 +711,7 @@ async function removeEvent(item:JobEvent){
         <em v-if="row.health" :class="`health-${row.health?.tone}`">{{row.health?.label}} · {{row.health?.days}}天</em>
         <span v-if="String(row.item.notes||'').trim()" class="application-note" :title="text(row.item.notes)">{{text(row.item.notes)}}</span>
       </div>
-      <div class="flow" aria-label="投递流程" @click.stop="selected=row.item">
+      <div class="flow" aria-label="投递流程" @click.stop="batchMode ? toggleBatchItem(row.item.id) : (selected = row.item)">
         <span v-for="(node,index) in row.nodes" :key="`${node.label}-${index}`" class="flow-node" :class="[node.kind,`flow-${node.style}`]">
           <i><AppIcon :name="node.icon" :size="14" /></i>
           <b :title="node.label">{{node.label}}</b>
@@ -529,7 +784,7 @@ async function removeEvent(item:JobEvent){
 </Teleport>
 <Teleport to="body">
 <EditorDialog v-if="editing" backdrop-class="backdrop" labelled-by="application-editor-title" @dismiss="closeEditors"><form class="modal form" @submit.prevent="saveApplication"><button type="button" class="close icon-button" aria-label="关闭投递编辑窗口" title="关闭" @click="closeEditors"><AppIcon name="close" :size="17" /></button><h2 id="application-editor-title">{{selected?'编辑投递':'新建投递'}}</h2>
-<label><span>公司 *</span><input v-model="form.company" autofocus required maxlength="120" @input="officialChoice=officialMatches.find(item=>item.exact)?.url||'__manual__'"></label><label><span>岗位 *</span><input v-model="form.position" required maxlength="160"></label><label v-if="!selected" class="wide official-link-field"><span>公司官网链接 <small>{{officialMatchStatus}}</small></span><BaseSelect v-model="officialChoice" :options="[{value:'__manual__',label:officialMatches.length?'手动填写其他链接':'手动填写官网链接'},...officialMatches.map(item=>({value:item.url,label:`${item.exact?'〔已匹配〕':'〔相近公司〕'} ${item.company} · ${item.url}`}))]" @update:model-value="applyOfficialCompany" /><input v-if="officialChoice==='__manual__'" v-model="officialManual" type="url" placeholder="https://careers.example.com" autocomplete="url"><small>链接按公司保存，同一公司的其他投递会自动复用。</small></label><label><span>地点</span><input v-model="form.city"></label><label><span>渠道</span><BaseSelect v-model="form.channel" :options="channels" /></label><label><span>投递日期</span><input v-model="form.appliedDate" type="date"></label><label><span>当前阶段</span><input :value="form.status==='已通过'?'Offer':['未通过','已放弃','已结束'].includes(form.status)?'已结束':selected?.stage||'已投递'" readonly /></label><label><span>状态</span><BaseSelect v-model="form.status" :options="statuses" /></label><label class="wide"><span>备注</span><textarea v-model="form.notes" maxlength="4000" rows="3"></textarea></label><div v-if="aiChanges.length||aiWarnings.length" class="ai-review wide"><p v-for="item in aiChanges" :key="item">{{item}}</p><p v-for="item in aiWarnings" :key="item" class="warn">请核对：{{item}}</p></div><p v-if="error" class="field-error wide" role="alert">{{ error }}</p><div class="actions wide"><button type="button" class="secondary detail-btn" :disabled="busy" @click="normalizeApplication"><AppIcon name="sparkles" :size="15" /><span>AI 规范</span></button><button class="primary-action" :disabled="busy">保存</button><button type="button" class="secondary" @click="closeEditors">取消</button></div></form></EditorDialog>
+<label><span>公司 *</span><input v-model="form.company" autofocus required maxlength="120" @input="officialChoice=officialMatches.find(item=>item.exact)?.url||'__manual__'"></label><label><span>岗位 *</span><input v-model="form.position" required maxlength="160"></label><label v-if="!selected" class="wide official-link-field"><span>公司官网链接 <small>{{officialMatchStatus}}</small></span><BaseSelect v-model="officialChoice" :options="[{value:'__manual__',label:officialMatches.length?'手动填写其他链接':'手动填写官网链接'},...officialMatches.map(item=>({value:item.url,label:`${item.exact?'〔已匹配〕':'〔相近公司〕'} ${item.company} · ${item.url}`}))]" @update:model-value="applyOfficialCompany" /><input v-if="officialChoice==='__manual__'" v-model="officialManual" type="url" placeholder="https://careers.example.com" autocomplete="url"><small>链接按公司保存，同一公司的其他投递会自动复用。</small></label><label><span>地点</span><input v-model="form.city"></label><label><span>渠道</span><BaseSelect v-model="form.channel" :options="channels" /></label><label><span>投递日期</span><input v-model="form.appliedDate" type="date"></label><label><span>当前阶段（自动推导）</span><div class="stage-readonly-box"><strong>{{ previewStage }}</strong><small>由日程进度与状态自动计算</small></div></label><label><span>状态</span><BaseSelect v-model="form.status" :options="statuses" /></label><label class="wide"><span>备注</span><textarea v-model="form.notes" maxlength="4000" rows="3"></textarea></label><div v-if="aiChanges.length||aiWarnings.length" class="ai-review wide"><p v-for="item in aiChanges" :key="item">{{item}}</p><p v-for="item in aiWarnings" :key="item" class="warn">请核对：{{item}}</p></div><p v-if="error" class="field-error wide" role="alert">{{ error }}</p><div class="actions wide"><button type="button" class="secondary detail-btn" :disabled="busy" @click="normalizeApplication"><AppIcon name="sparkles" :size="15" /><span>AI 规范</span></button><button class="primary-action" :disabled="busy">保存</button><button type="button" class="secondary" @click="closeEditors">取消</button></div></form></EditorDialog>
 </Teleport>
 
 <Teleport to="body">
@@ -613,6 +868,50 @@ async function removeEvent(item:JobEvent){
 .field-error { margin: 0; padding: 9px 12px; border: 1px solid color-mix(in srgb, var(--color-destructive) 35%, var(--color-border)); border-radius: var(--radius-md); color: var(--color-destructive); background: color-mix(in srgb, var(--color-destructive) 8%, var(--color-card)); font-size: 12.5px; font-weight: 600; }
 .schedule-time-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
 .schedule-time-fields.is-point { grid-template-columns: 1fr; }
+.application-filter-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.application-filter-row .application-filter-fields { flex: 1 1 240px; min-width: 0; }
+.application-filter-tools { display: flex; align-items: center; gap: 8px; flex: none; }
+.view-mode-switch { display: inline-flex; align-items: center; padding: 3px; border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-muted); }
+.view-mode-switch button { min-height: 30px; height: 30px; padding: 0 10px; border: 0; border-radius: 7px; background: transparent; color: var(--color-muted-foreground); font-size: 12.5px; font-weight: 550; }
+.view-mode-switch button.active { background: var(--color-card); color: var(--color-foreground); box-shadow: var(--shadow-sm); font-weight: 600; }
+.company-monogram { display: inline-grid; place-items: center; width: 28px; height: 28px; flex: none; border-radius: 9px; font-size: 12.5px; font-weight: 700; color: var(--mono-color, var(--color-primary)); background: color-mix(in srgb, var(--mono-color, var(--color-primary)) 13%, var(--color-card)); border: 1px solid color-mix(in srgb, var(--mono-color, var(--color-primary)) 22%, transparent); }
+.kanban-board { display: grid; grid-template-columns: repeat(5, minmax(220px, 1fr)); grid-template-rows: minmax(0, 1fr); gap: 14px; flex: 1 1 auto; height: 100%; min-height: 0; overflow-x: auto; overflow-y: hidden; padding: 2px 2px 6px; align-items: stretch; }
+.kanban-column { display: flex; flex-direction: column; gap: 10px; min-height: 0; max-height: 100%; align-self: start; padding: 12px; border-radius: var(--radius-lg); background: color-mix(in srgb, var(--color-muted) 72%, var(--color-card)); border: 1px solid var(--color-border); overflow: hidden; }
+.kanban-col-head { display: flex; flex: none; align-items: center; justify-content: space-between; gap: 8px; padding: 2px 4px; }
+.kanban-col-title { display: inline-flex; align-items: center; gap: 7px; font-size: 13px; color: var(--color-foreground); }
+.kanban-col-count { padding: 2px 8px; border-radius: 999px; background: var(--color-card); color: var(--color-muted-foreground); font-size: 11.5px; font-weight: 650; font-variant-numeric: tabular-nums; box-shadow: var(--shadow-sm); }
+.kanban-col-cards { display: flex; flex: 1 1 auto; flex-direction: column; gap: 9px; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; padding: 2px 4px 8px 2px; }
+@media (max-width: 959px), (max-height: 639px) {
+  .kanban-column { max-height: min(72dvh, 640px); }
+}
+.kanban-card { display: flex; flex-direction: column; gap: 9px; padding: 12px 13px; border-radius: 12px; border: 1px solid var(--color-border); background: var(--color-card); box-shadow: var(--shadow-sm), var(--card-inset-highlight, 0 0 0 transparent); cursor: pointer; transition: transform 150ms var(--ease-out), border-color 140ms ease, box-shadow 150ms ease; }
+.kanban-card:hover { transform: translateY(-2px); border-color: var(--color-border-strong); box-shadow: var(--shadow-panel); }
+.kanban-card-top { display: flex; align-items: flex-start; gap: 9px; }
+.kanban-card-title { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+.kanban-card-title strong { font-size: 13.5px; font-weight: 650; color: var(--color-foreground); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.kanban-card-title span { font-size: 12px; color: var(--color-muted-foreground); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.kanban-card-tags { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
+.kanban-card-tags small { padding: 2px 7px; border-radius: 999px; background: var(--color-muted); color: var(--color-muted-foreground); font-size: 11px; }
+.kanban-card-tags em { font-style: normal; padding: 2px 7px; border-radius: 999px; font-size: 11px; font-weight: 600; background: var(--tint-assessment); color: var(--stage-assessment); }
+.kanban-card-tags em.health-ok { background: var(--tint-offer); color: var(--stage-offer); }
+.kanban-card-tags em.health-stale { background: var(--tint-stopped); color: var(--stage-stopped); }
+.kanban-card-foot { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding-top: 8px; border-top: 1px solid var(--color-border); font-size: 11.5px; color: var(--color-muted-foreground); }
+.kanban-card-foot span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kanban-card-foot time { flex: none; font-variant-numeric: tabular-nums; }
+.kanban-empty { margin: 12px 0; text-align: center; font-size: 12px; color: var(--color-muted-foreground); opacity: 0.72; }
+.sort-select { width: 124px; }
+.batch-toggle-btn { height: var(--control-height, 38px); padding: 0 12px; font-size: 13px; white-space: nowrap; }
+.batch-toggle-btn.active { color: var(--color-primary); border-color: color-mix(in srgb, var(--color-primary) 40%, var(--color-border)); background: var(--surface-selected); }
+.tab-count { margin-left: 5px; font-size: 11px; opacity: 0.72; font-variant-numeric: tabular-nums; }
+.batch-bar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; padding: 10px 14px; margin-bottom: 12px; border: 1px solid color-mix(in srgb, var(--color-primary) 30%, var(--color-border)); border-radius: var(--radius-md); background: var(--surface-selected); }
+.batch-summary { font-size: 13px; color: var(--color-foreground); }
+.batch-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.batch-btn { height: 32px; min-height: 32px; padding: 0 11px; font-size: 12.5px; }
+.batch-checkbox { width: 16px; height: 16px; margin-right: 4px; accent-color: var(--color-primary); cursor: pointer; flex: none; }
+.application.is-batch-selected { border-color: var(--color-primary); box-shadow: 0 0 0 2px color-mix(in srgb, var(--color-primary) 18%, transparent); }
+.stage-readonly-box { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: var(--control-height, 38px); padding: 0 12px; border: 1px dashed var(--color-border); border-radius: var(--radius-md); background: var(--color-muted); }
+.stage-readonly-box strong { font-size: 13px; font-weight: 600; color: var(--color-primary); }
+.stage-readonly-box small { font-size: 11.5px; font-weight: 400; color: var(--color-muted-foreground); }
 .empty { color: var(--color-muted-foreground); font-size: 13px; }
 @media (max-width: 720px) {
   .form, .schedule-time-fields { grid-template-columns: 1fr; }

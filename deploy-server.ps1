@@ -1,7 +1,7 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param(
     [string]$Server = 'zhoujiajun@10.12.152.159',
-    [string]$RemoteDirectory = '/home/zhoujiajun/jobTracker',
+    [string]$RemoteDirectory = '/home/zhoujiajun/cry4offer',
     [string]$JarPath = (Join-Path $PSScriptRoot 'dist\job-tracker.jar'),
     [string]$IdentityFile = (Join-Path $env:USERPROFILE '.ssh\jobtracker_server'),
     [switch]$Force
@@ -84,19 +84,20 @@ backup_dir="$remote_dir/backups/deployments"
 backup_jar="$backup_dir/job-tracker-$timestamp.jar"
 mkdir -p "$backup_dir"
 cp -p job-tracker.jar "$backup_jar" || exit 22
-
-./stop.sh 9>&- || exit 23
-mv -f job-tracker.jar.uploading job-tracker.jar || exit 24
-chmod 0644 job-tracker.jar
+ls -1t "$backup_dir"/job-tracker-*.jar 2>/dev/null | tail -n +6 | xargs -r rm -f
 
 rollback() {
   echo "新版本启动失败，正在恢复旧 JAR……" >&2
   ./stop.sh 9>&- >/dev/null 2>&1 || true
-  cp -p "$backup_jar" job-tracker.jar
+  cp -p "$backup_jar" job-tracker.jar || true
   ./start.sh 9>&- || true
   tail -n 80 logs/app.log 2>/dev/null || true
   exit 25
 }
+
+./stop.sh 9>&- || exit 23
+mv -f job-tracker.jar.uploading job-tracker.jar || rollback
+chmod 0644 job-tracker.jar
 
 ./start.sh 9>&- || rollback
 healthy=0

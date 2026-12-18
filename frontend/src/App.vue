@@ -4,18 +4,42 @@ import ProductShell from './ProductShell.vue'
 import LoginPage from './LoginPage.vue'
 import GlobalToastBridge from './GlobalToastBridge.vue'
 import GlobalDialogBridge from './GlobalDialogBridge.vue'
+import LoginTransitionOverlay from './LoginTransitionOverlay.vue'
 import { useJobTrackerStore } from './jobTrackerStore'
 import { isSupportedRoute, pageFromRoute, readHashRoute, resolveRequestedRoute } from './routes'
 
 const store = useJobTrackerStore()
 const ready = ref(false)
 const requestedRoute = ref(readRequestedRoute())
+const loginTransitionTrigger = ref(0)
+const loginRevealing = ref(false)
+let revealResetTimer: number | undefined
+
+function handleLoginReveal() {
+  loginRevealing.value = true
+  if (revealResetTimer !== undefined) window.clearTimeout(revealResetTimer)
+  revealResetTimer = window.setTimeout(() => {
+    loginRevealing.value = false
+    revealResetTimer = undefined
+  }, 950)
+}
+
+function safeGetSession(key: string) {
+  try { return window.sessionStorage.getItem(key) || '' } catch { return '' }
+}
+function safeSetSession(key: string, value: string) {
+  try { window.sessionStorage.setItem(key, value) } catch { /* ignore */ }
+}
+function safeRemoveSession(key: string) {
+  try { window.sessionStorage.removeItem(key) } catch { /* ignore */ }
+}
+
 function readRouteFromHash() {
   return readHashRoute(window.location.hash)
 }
 
 function readRequestedRoute() {
-  const fromSession = window.sessionStorage.getItem('job-tracker-requested-page') || ''
+  const fromSession = safeGetSession('job-tracker-requested-page')
   return resolveRequestedRoute(window.location.hash, fromSession)
 }
 
@@ -30,14 +54,16 @@ function enforceAuthRoute() {
   if (!store.user.value) {
     if (isSupportedRoute(page)) {
       requestedRoute.value = route
-      window.sessionStorage.setItem('job-tracker-requested-page', route)
+      safeSetSession('job-tracker-requested-page', route)
     }
     if (page !== 'login') replaceHash('login')
     return
   }
   if (page === 'login' || !isSupportedRoute(page)) {
-    replaceHash(requestedRoute.value || 'home')
-    window.sessionStorage.removeItem('job-tracker-requested-page')
+    const target = requestedRoute.value || 'home'
+    requestedRoute.value = ''
+    safeRemoveSession('job-tracker-requested-page')
+    replaceHash(target)
   }
 }
 
@@ -47,19 +73,26 @@ onMounted(async () => {
   enforceAuthRoute()
   window.addEventListener('hashchange', enforceAuthRoute)
 })
-watch(store.user, enforceAuthRoute)
+watch(store.user, (nextUser, prevUser) => {
+  enforceAuthRoute()
+  if (ready.value && !prevUser && nextUser) {
+    loginTransitionTrigger.value += 1
+  }
+})
 onBeforeUnmount(() => {
   window.removeEventListener('hashchange', enforceAuthRoute)
+  if (revealResetTimer !== undefined) window.clearTimeout(revealResetTimer)
 })
 </script>
 
 <template>
-  <div class="app-stage">
+  <div class="app-stage" :data-login-reveal="loginRevealing ? 'true' : undefined">
     <div v-if="!ready" class="session-loading" role="status" aria-live="polite">
       <img src="/favicon.svg" alt=""><span>正在确认登录状态…</span>
     </div>
     <ProductShell v-else-if="store.user.value" />
     <LoginPage v-else />
+    <LoginTransitionOverlay :trigger="loginTransitionTrigger" @reveal="handleLoginReveal" />
     <GlobalToastBridge />
     <GlobalDialogBridge />
   </div>

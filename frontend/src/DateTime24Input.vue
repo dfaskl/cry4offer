@@ -35,6 +35,7 @@ const hourListEl = ref<HTMLElement | null>(null)
 const minuteListEl = ref<HTMLElement | null>(null)
 
 const open = ref(false)
+const teleportTarget = ref<string | HTMLElement>('body')
 const draftText = ref(formatDateTime24Display(props.modelValue))
 const viewYear = ref(nowShanghaiParts().year)
 const viewMonth = ref(nowShanghaiParts().month)
@@ -104,6 +105,7 @@ function scrollSelectedTimeIntoView() {
 
 function openPopover() {
   if (props.disabled) return
+  teleportTarget.value = root.value?.closest('dialog') || 'body'
   syncViewToCurrent()
   open.value = true
   void nextTick(() => {
@@ -114,6 +116,11 @@ function openPopover() {
 
 function closePopover() {
   open.value = false
+}
+
+function confirmPopover() {
+  commitTypedText()
+  closePopover()
 }
 
 function togglePopover() {
@@ -134,24 +141,41 @@ function commitParts(parts: DateTime24Parts) {
 }
 
 function selectDay(cell: CalendarDayCell) {
+  if (isBeforeMinDate(cell)) return
   const fallback = selectedParts.value || minParts.value || nowShanghaiParts()
+  const min = minParts.value
+  let hour = fallback.hour
+  let minute = fallback.minute
+  if (min && cell.year === min.year && cell.month === min.month && cell.day === min.day) {
+    if (hour < min.hour || (hour === min.hour && minute < min.minute)) {
+      hour = min.hour
+      minute = min.minute
+    }
+  }
   viewYear.value = cell.year
   viewMonth.value = cell.month
   commitParts({
     year: cell.year,
     month: cell.month,
     day: cell.day,
-    hour: fallback.hour,
-    minute: fallback.minute,
+    hour,
+    minute,
   })
 }
 
 function selectHour(hour: number) {
+  if (isBeforeMinHour(hour)) return
   const base = selectedParts.value || minParts.value || nowShanghaiParts()
-  commitParts({ ...base, hour })
+  const min = minParts.value
+  let minute = base.minute
+  if (min && base.year === min.year && base.month === min.month && base.day === min.day && hour === min.hour && minute < min.minute) {
+    minute = min.minute
+  }
+  commitParts({ ...base, hour, minute })
 }
 
 function selectMinute(minute: number) {
+  if (isBeforeMinMinute(minute)) return
   const base = selectedParts.value || minParts.value || nowShanghaiParts()
   commitParts({ ...base, minute })
 }
@@ -197,11 +221,35 @@ function isBeforeMinDate(cell: CalendarDayCell): boolean {
   return cell.day < min.day
 }
 
+function isSameDayAsMin(parts: DateTime24Parts | null): boolean {
+  const min = minParts.value
+  if (!min || !parts) return false
+  return parts.year === min.year && parts.month === min.month && parts.day === min.day
+}
+
+function isBeforeMinHour(hour: number): boolean {
+  const min = minParts.value
+  const current = selectedParts.value || min
+  if (!min || !isSameDayAsMin(current)) return false
+  return hour < min.hour
+}
+
+function isBeforeMinMinute(minute: number): boolean {
+  const min = minParts.value
+  const current = selectedParts.value || min
+  if (!min || !current || !isSameDayAsMin(current)) return false
+  if (current.hour < min.hour) return true
+  return current.hour === min.hour && minute < min.minute
+}
+
 function onInputKeydown(event: KeyboardEvent) {
   if (event.key === 'Enter') {
+    if (open.value) event.preventDefault()
     commitTypedText()
     closePopover()
-  } else if (event.key === 'Escape') {
+  } else if (event.key === 'Escape' && open.value) {
+    event.preventDefault()
+    event.stopPropagation()
     closePopover()
   } else if (event.key === 'ArrowDown' && !open.value) {
     event.preventDefault()
@@ -247,7 +295,7 @@ onBeforeUnmount(() => {
       ref="inputEl"
       v-model="draftText"
       type="text"
-      inputmode="numeric"
+      inputmode="text"
       autocomplete="off"
       class="dt24-input"
       :required="required"
@@ -270,7 +318,7 @@ onBeforeUnmount(() => {
       <AppIcon name="calendar" :size="15" />
     </button>
 
-    <Teleport to="body">
+    <Teleport :to="teleportTarget">
       <div
         v-if="open"
         ref="popoverEl"
@@ -300,6 +348,7 @@ onBeforeUnmount(() => {
                 :key="cell.key"
                 type="button"
                 class="dt24-day"
+                :disabled="isBeforeMinDate(cell)"
                 :class="{
                   'is-outside': !cell.inMonth,
                   'is-today': cell.key === todayKey,
@@ -322,6 +371,7 @@ onBeforeUnmount(() => {
                   :key="hour"
                   type="button"
                   class="dt24-time-item"
+                  :disabled="isBeforeMinHour(hour)"
                   :class="{ 'is-selected': selectedParts?.hour === hour }"
                   @click="selectHour(hour)"
                 >
@@ -337,6 +387,7 @@ onBeforeUnmount(() => {
                   :key="minute"
                   type="button"
                   class="dt24-time-item"
+                  :disabled="isBeforeMinMinute(minute)"
                   :class="{ 'is-selected': selectedParts?.minute === minute }"
                   @click="selectMinute(minute)"
                 >
@@ -353,7 +404,7 @@ onBeforeUnmount(() => {
             <button v-if="!required && modelValue" type="button" class="dt24-link-btn" @click="clearValue">清空</button>
           </div>
           <span class="dt24-preview">{{ draftText || '未选择' }}</span>
-          <button type="button" class="dt24-confirm-btn" @click="closePopover">确定</button>
+          <button type="button" class="dt24-confirm-btn" @click="confirmPopover">确定</button>
         </div>
       </div>
     </Teleport>

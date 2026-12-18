@@ -4,6 +4,7 @@ import com.jobtracker.careerflow.compat.LegacyPasswordVerifier;
 import com.jobtracker.careerflow.database.LegacyReadService;
 import com.jobtracker.careerflow.database.AccountService;
 import com.jobtracker.careerflow.database.LegacyReadService.LegacyUser;
+import com.jobtracker.careerflow.mcp.McpTokenStore;
 import com.jobtracker.careerflow.security.PersistentSessionStore;
 import com.jobtracker.careerflow.security.SessionManager;
 import jakarta.servlet.http.HttpServletRequest;
@@ -42,13 +43,21 @@ public class AuthController {
     private static final Pattern EMAIL_PATTERN = Pattern.compile("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$");
     private static final long ATTEMPT_WINDOW_MILLIS = Duration.ofMinutes(15).toMillis();
     private static final int MAX_ATTEMPTS = 12;
+    private static final int MAX_REGISTER_ATTEMPTS = 8;
+    private static final int MAX_PASSWORD_ATTEMPTS = 10;
+    private static final int MAX_TRACKED_KEYS = 4096;
+    private static final String DUMMY_SALT = "00112233445566778899aabbccddeeff";
+    private static final String DUMMY_HASH = "0".repeat(128);
 
     private final LegacyReadService legacyReadService;
     private final AccountService accountSandboxService;
     private final LegacyPasswordVerifier passwordVerifier;
     private final SessionManager sessionManager;
     private final PersistentSessionStore persistentSessionStore;
+    private final McpTokenStore mcpTokenStore;
     private final ConcurrentHashMap<String, Deque<Long>> loginAttempts = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, Deque<Long>> registerAttempts = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, Deque<Long>> passwordAttempts = new ConcurrentHashMap<>();
 
     @Autowired
     public AuthController(
@@ -56,13 +65,25 @@ public class AuthController {
         LegacyPasswordVerifier passwordVerifier,
         SessionManager sessionManager,
         PersistentSessionStore persistentSessionStore,
-        AccountService accountSandboxService
+        AccountService accountSandboxService,
+        McpTokenStore mcpTokenStore
     ) {
         this.legacyReadService = legacyReadService;
         this.accountSandboxService = accountSandboxService;
         this.passwordVerifier = passwordVerifier;
         this.sessionManager = sessionManager;
         this.persistentSessionStore = persistentSessionStore;
+        this.mcpTokenStore = mcpTokenStore;
+    }
+
+    AuthController(
+        LegacyReadService legacyReadService,
+        LegacyPasswordVerifier passwordVerifier,
+        SessionManager sessionManager,
+        PersistentSessionStore persistentSessionStore,
+        AccountService accountSandboxService
+    ) {
+        this(legacyReadService, passwordVerifier, sessionManager, persistentSessionStore, accountSandboxService, null);
     }
 
     AuthController(
@@ -71,14 +92,14 @@ public class AuthController {
         SessionManager sessionManager,
         PersistentSessionStore persistentSessionStore
     ) {
-        this(legacyReadService, passwordVerifier, sessionManager, persistentSessionStore, null);
+        this(legacyReadService, passwordVerifier, sessionManager, persistentSessionStore, null, null);
     }
     AuthController(
         LegacyReadService legacyReadService,
         LegacyPasswordVerifier passwordVerifier,
         SessionManager sessionManager
     ) {
-        this(legacyReadService, passwordVerifier, sessionManager, null, null);
+        this(legacyReadService, passwordVerifier, sessionManager, null, null, null);
     }
 
     @PostMapping("/login")
@@ -87,23 +108,31 @@ public class AuthController {
         if (!ready()) return error(HttpStatus.SERVICE_UNAVAILABLE, "服务器尚未配置只读登录所需环境变量");
 
         String remote = remoteAddress(request);
-        if (!allowLoginAttempt(remote)) return error(HttpStatus.TOO_MANY_REQUESTS, "尝试次数过多，请稍后再试");
+        if (!allowAttempt(loginAttempts, "ip:" + remote, MAX_ATTEMPTS)) {
+            return error(HttpStatus.TOO_MANY_REQUESTS, "尝试次数过多，请稍后再试");
+        }
 
         String email = normalizeEmail(body == null ? null : body.email());
         String password = body == null || body.password() == null ? "" : body.password();
         if (!EMAIL_PATTERN.matcher(email).matches() || password.isBlank() || password.length() > 128) {
             return error(HttpStatus.UNAUTHORIZED, "邮箱或密码不正确");
         }
+        if (!allowAttempt(loginAttempts, "email:" + email, MAX_ATTEMPTS)) {
+            return error(HttpStatus.TOO_MANY_REQUESTS, "尝试次数过多，请稍后再试");
+        }
 
         try {
             Optional<LegacyUser> found = findUserByEmail(email);
-            if (found.isEmpty()
-                || found.get().disabled()
-                || !passwordVerifier.verify(password, found.get().passwordSalt(), found.get().passwordHash())) {
+            if (found.isEmpty() || found.get().disabled()) {
+                passwordVerifier.verify(password, DUMMY_SALT, DUMMY_HASH);
+                return error(HttpStatus.UNAUTHORIZED, "邮箱或密码不正确");
+            }
+            if (!passwordVerifier.verify(password, found.get().passwordSalt(), found.get().passwordHash())) {
                 return error(HttpStatus.UNAUTHORIZED, "邮箱或密码不正确");
             }
 
-            loginAttempts.remove(remote);
+            loginAttempts.remove("ip:" + remote);
+            loginAttempts.remove("email:" + email);
             boolean persistent = persistentSessionEnabled();
             String token = persistent ? persistentSessionStore.issue(found.get().email()) : sessionManager.issue(found.get().id());
             Duration ttl = persistent ? persistentSessionStore.sessionTtl() : sessionManager.sessionTtl();
@@ -121,6 +150,10 @@ public class AuthController {
     public ResponseEntity<?> register(@RequestBody RegisterRequest body, HttpServletRequest request) {
         if (!sameOrigin(request)) return error(HttpStatus.FORBIDDEN, "请求来源无效");
         if (!sandboxAccountsEnabled()) return error(HttpStatus.SERVICE_UNAVAILABLE, "独立测试数据库注册未开启");
+        String remote = remoteAddress(request);
+        if (!allowAttempt(registerAttempts, "reg:" + remote, MAX_REGISTER_ATTEMPTS)) {
+            return error(HttpStatus.TOO_MANY_REQUESTS, "注册尝试次数过多，请稍后再试");
+        }
         String email = normalizeEmail(body == null ? null : body.email());
         String password = body == null || body.password() == null ? "" : body.password();
         try {
@@ -140,7 +173,7 @@ public class AuthController {
     public ResponseEntity<?> session(@CookieValue(value = COOKIE_NAME, required = false) String token) {
         if (!ready()) return error(HttpStatus.SERVICE_UNAVAILABLE, "服务器尚未配置只读登录所需环境变量");
         try {
-            Optional<LegacyUser> user = authenticatedUser(token);
+            Optional<LegacyUser> user = authenticatedUserWithProfile(token);
             return user.<ResponseEntity<?>>map(value -> ResponseEntity.ok()
                     .cacheControl(CacheControl.noStore())
                     .body(Map.of("user", publicUser(value), "readOnly", !sandboxAccountsEnabled(), "sessionMode", sessionMode())))
@@ -185,6 +218,7 @@ public class AuthController {
             return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(Map.of("user", publicUser(updated), "message", "个人资料已更新"));
         } catch (AccountService.AccountValidationException e) { return error(HttpStatus.BAD_REQUEST, e.getMessage());
         } catch (AccountService.AccountForbiddenException e) { return error(HttpStatus.FORBIDDEN, e.getMessage());
+        } catch (AccountService.AccountConflictException e) { return error(HttpStatus.CONFLICT, e.getMessage());
         } catch (Exception e) { LOGGER.warn("POC profile update failed", e); return error(HttpStatus.SERVICE_UNAVAILABLE, "账户信息暂时无法更新"); }
     }
 
@@ -199,28 +233,51 @@ public class AuthController {
         try {
             Optional<LegacyUser> authenticated = authenticatedUser(token);
             if (authenticated.isEmpty()) return error(HttpStatus.UNAUTHORIZED, "请先登录");
+            String remote = remoteAddress(request);
+            if (!allowAttempt(passwordAttempts, "pwd:" + authenticated.get().id() + ":" + remote, MAX_PASSWORD_ATTEMPTS)) {
+                return error(HttpStatus.TOO_MANY_REQUESTS, "密码修改尝试过多，请稍后再试");
+            }
             accountSandboxService.changePassword(authenticated.get().email(), body == null ? null : body.currentPassword(), body == null ? null : body.newPassword());
             if (persistentSessionEnabled()) persistentSessionStore.revokeOtherSessions(authenticated.get().email(), token);
-            return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(Map.of("ok", true, "message", "密码已更新"));
+            if (mcpTokenStore != null) {
+                try {
+                    mcpTokenStore.revokeAllForUser(authenticated.get().email());
+                } catch (Exception exception) {
+                    LOGGER.warn("Failed to revoke MCP tokens after password change", exception);
+                }
+            }
+            return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(Map.of("ok", true, "message", "密码已更新，其他设备会话与 MCP 令牌已同步失效"));
         } catch (AccountService.AccountValidationException e) { return error(HttpStatus.BAD_REQUEST, e.getMessage());
         } catch (AccountService.AccountForbiddenException e) { return error(HttpStatus.FORBIDDEN, e.getMessage());
         } catch (Exception e) { LOGGER.warn("POC password update failed", e); return error(HttpStatus.SERVICE_UNAVAILABLE, "密码暂时无法更新"); }
     }
 
     Optional<LegacyUser> authenticatedUser(String token) throws Exception {
+        return resolveAuthenticatedUser(token, false);
+    }
+
+    Optional<LegacyUser> authenticatedUserWithProfile(String token) throws Exception {
+        return resolveAuthenticatedUser(token, true);
+    }
+
+    private Optional<LegacyUser> resolveAuthenticatedUser(String token, boolean includeProfile) throws Exception {
         if (persistentSessionEnabled()) {
             Optional<String> email = persistentSessionStore.verifyEmail(token);
-            if (email.isPresent()) return findUserByEmail(email.get()).filter(value -> !value.disabled());
-            // Keep previously issued four-hour signed cookies valid during the migration window.
+            if (email.isEmpty()) return Optional.empty();
+            Optional<LegacyUser> user = includeProfile ? findUserByEmail(email.get()) : findLightUserByEmail(email.get());
+            return user.filter(value -> !value.disabled());
         }
         Optional<SessionManager.SessionIdentity> identity = sessionManager.verify(token);
         if (identity.isEmpty()) return Optional.empty();
-        return findUserById(identity.get().userId()).filter(value -> !value.disabled());
+        Optional<LegacyUser> user = includeProfile ? findUserById(identity.get().userId()) : findLightUserById(identity.get().userId());
+        return user.filter(value -> !value.disabled());
     }
 
     private boolean sandboxAccountsEnabled() { return accountSandboxService != null && accountSandboxService.enabled(); }
     private Optional<LegacyUser> findUserByEmail(String email) throws Exception { return sandboxAccountsEnabled() ? accountSandboxService.findByEmail(email) : legacyReadService.findUserByEmail(email); }
     private Optional<LegacyUser> findUserById(long id) throws Exception { return sandboxAccountsEnabled() ? accountSandboxService.findById(id) : legacyReadService.findUserById(id); }
+    private Optional<LegacyUser> findLightUserByEmail(String email) throws Exception { return sandboxAccountsEnabled() ? accountSandboxService.findLightByEmail(email) : legacyReadService.findUserByEmail(email); }
+    private Optional<LegacyUser> findLightUserById(long id) throws Exception { return sandboxAccountsEnabled() ? accountSandboxService.findLightById(id) : legacyReadService.findUserById(id); }
     private boolean ready() {
         return (sandboxAccountsEnabled() || legacyReadService.isConfigured()) && (persistentSessionEnabled() || sessionManager.isConfigured());
     }
@@ -252,21 +309,47 @@ public class AuthController {
             .toString();
     }
 
-    private boolean allowLoginAttempt(String remote) {
+    private boolean allowAttempt(ConcurrentHashMap<String, Deque<Long>> buckets, String key, int maxAttempts) {
         long now = System.currentTimeMillis();
-        Deque<Long> attempts = loginAttempts.computeIfAbsent(remote, ignored -> new ArrayDeque<>());
+        if (buckets.size() >= MAX_TRACKED_KEYS && !buckets.containsKey(key)) {
+            evictExpiredAttempts(buckets, now);
+            if (buckets.size() >= MAX_TRACKED_KEYS) {
+                buckets.clear();
+            }
+        }
+        Deque<Long> attempts = buckets.computeIfAbsent(key, ignored -> new ArrayDeque<>());
         synchronized (attempts) {
             while (!attempts.isEmpty() && now - attempts.peekFirst() >= ATTEMPT_WINDOW_MILLIS) attempts.removeFirst();
-            if (attempts.size() >= MAX_ATTEMPTS) return false;
+            if (attempts.size() >= maxAttempts) return false;
             attempts.addLast(now);
             return true;
         }
     }
 
+    private static void evictExpiredAttempts(ConcurrentHashMap<String, Deque<Long>> buckets, long now) {
+        buckets.entrySet().removeIf(entry -> {
+            Deque<Long> deque = entry.getValue();
+            synchronized (deque) {
+                while (!deque.isEmpty() && now - deque.peekFirst() >= ATTEMPT_WINDOW_MILLIS) deque.removeFirst();
+                return deque.isEmpty();
+            }
+        });
+    }
+
     private String remoteAddress(HttpServletRequest request) {
-        String forwarded = request.getHeader("X-Forwarded-For");
-        if (forwarded != null && !forwarded.isBlank()) return forwarded.split(",", 2)[0].trim();
-        return request.getRemoteAddr();
+        String remote = request.getRemoteAddr();
+        if (isLoopbackProxy(remote)) {
+            String forwarded = request.getHeader("X-Forwarded-For");
+            if (forwarded != null && !forwarded.isBlank()) {
+                String candidate = forwarded.split(",", 2)[0].trim();
+                if (!candidate.isEmpty() && candidate.length() <= 64) return candidate;
+            }
+        }
+        return remote == null || remote.isBlank() ? "unknown" : remote;
+    }
+
+    private static boolean isLoopbackProxy(String addr) {
+        return "127.0.0.1".equals(addr) || "::1".equals(addr) || "0:0:0:0:0:0:0:1".equals(addr);
     }
 
     private String normalizeEmail(String value) {
@@ -283,21 +366,7 @@ public class AuthController {
     }
 
     private boolean sameOrigin(HttpServletRequest request) {
-        String origin = request.getHeader("Origin");
-        if (origin == null || origin.isBlank()) return true;
-        try {
-            URI value = URI.create(origin);
-            String forwarded = request.getHeader("X-Forwarded-Proto");
-            String scheme = forwarded == null || forwarded.isBlank()
-                ? request.getScheme()
-                : forwarded.split(",", 2)[0].trim();
-            String host = request.getHeader("Host");
-            return scheme.equalsIgnoreCase(value.getScheme())
-                && host != null
-                && host.equalsIgnoreCase(value.getRawAuthority());
-        } catch (IllegalArgumentException exception) {
-            return false;
-        }
+        return RequestOriginPolicy.isSameOrigin(request);
     }
 
     public record LoginRequest(String email, String password) {}

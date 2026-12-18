@@ -89,6 +89,16 @@ public class McpTokenStore {
         }
     }
 
+    public int revokeAllForUser(String email) throws Exception {
+        try (Connection connection = open()) {
+            long userId = userId(connection, email);
+            try (var update = connection.prepareStatement("UPDATE mcp_tokens SET revoked_at=? WHERE user_id=? AND revoked_at IS NULL")) {
+                update.setLong(1, System.currentTimeMillis()); update.setLong(2, userId);
+                return update.executeUpdate();
+            }
+        }
+    }
+
     public Optional<Principal> authenticate(String secret) throws Exception {
         if (secret == null || !secret.matches("cflow_mcp_[A-Za-z0-9_-]{43}")) return Optional.empty();
         long now = System.currentTimeMillis();

@@ -12,7 +12,7 @@
   <groupId>com.jobtracker</groupId>
   <artifactId>job-tracker</artifactId>
   <version>0.1.0</version>
-  <name>job-tracker</name>
+  <name>cry4offer</name>
   <description>Job application and schedule tracker</description>
 
   <properties>

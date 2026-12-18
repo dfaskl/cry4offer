@@ -22,8 +22,8 @@ public final class AppEnvironment {
         return first(environment, "MAINTENANCE_ACCESS_TOKEN", "POC_ACCESS_TOKEN");
     }
 
-    public static String beadStorageDir(Environment environment) {
-        return first(environment, "BEAD_STORAGE_DIR");
+    public static String beadReleasesDir(Environment environment) {
+        return first(environment, "BEAD_RELEASES_DIR");
     }
 
     public static boolean persistentSessionsEnabled(Environment environment) {

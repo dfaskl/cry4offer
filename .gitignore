@@ -8,7 +8,9 @@ data/*
 *backup*.json
 *before-*.json
 node_modules/
+target/
 backend/target/
+.tmp/
 frontend/dist/
 dist/
 .design-reference/
@@ -16,3 +18,4 @@ dist/
 server-backup/
 scripts/__pycache__/
 local-deployment.json
+android/.signing/

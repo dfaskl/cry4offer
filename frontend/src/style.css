@@ -199,11 +199,22 @@ body :is(.modal, .detail-modal, .link-modal, .edit-modal) button.icon-button svg
   color: var(--color-on-primary);
   border: 1px solid transparent;
   background: var(--color-primary);
+  box-shadow: 0 2px 8px color-mix(in srgb, var(--color-primary) 24%, transparent);
 }
 
 :where(#app) :is(.primary-action, .topbar > button, .access form > button, .commit-box button, .ai-button, .system-dialog-primary):not(:disabled):hover,
 :where(body) :is(.primary-action, .modal.form .actions > button:not([type="button"])):not(:disabled):hover {
   background: var(--color-primary-hover);
+  box-shadow: 0 4px 12px color-mix(in srgb, var(--color-primary) 32%, transparent);
+}
+
+:where(#app) button:not(:disabled):active,
+:where(body) :is(.modal, .detail-modal, .link-modal, .edit-modal) button:not(:disabled):active {
+  transform: translateY(0.5px);
+}
+
+:where(#app) :is(.card, .panel) {
+  box-shadow: var(--shadow-panel), var(--card-inset-highlight, 0 0 0 transparent);
 }
 
 :where(#app) :is(.secondary, .text-button, .text-link, .modal-close, .close),
@@ -376,6 +387,24 @@ body button:is(.event-delete, .link-delete, .danger-outline):not(:disabled):hove
   #app:has(:is(.application-page, .calendar-page, .mail-page-shell, .interview-summary-page)),
   #app:has(:is(.application-page, .calendar-page, .mail-page-shell, .interview-summary-page)) .app-stage,
   #app:has(:is(.application-page, .calendar-page, .mail-page-shell, .interview-summary-page)) .product-shell {
+    height: 100dvh;
+    max-height: 100dvh;
+    min-height: 0;
+    overflow: hidden;
+  }
+}
+
+@media (min-width: 1181px) and (min-height: 640px) {
+  html:has(#app .stats-page),
+  body:has(#app .stats-page) {
+    height: 100%;
+    overflow: hidden;
+    overscroll-behavior: none;
+  }
+
+  #app:has(.stats-page),
+  #app:has(.stats-page) .app-stage,
+  #app:has(.stats-page) .product-shell {
     height: 100dvh;
     max-height: 100dvh;
     min-height: 0;

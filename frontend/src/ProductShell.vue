@@ -1,14 +1,14 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch, type Component } from 'vue'
 import ProductHome from './ProductHome.vue'
+import ConfigReminderModal from './ConfigReminderModal.vue'
 import { pageFromRoute, readHashRoute } from './routes'
 import { profileToggleDestination } from './profileNavigation'
-import { createConsecutiveClickTrigger } from './secretTrigger'
 import { findUnlinkedOfferApplications, type OfferRecord } from './offerCalculation'
 import { useJobTrackerStore } from './jobTrackerStore'
 import { api } from './api'
 
-type Page = 'home' | 'applications' | 'calendar' | 'mail' | 'stats' | 'interview-summary' | 'offers' | 'profile' | 'admin' | 'guide' | 'bead'
+type Page = 'home' | 'applications' | 'calendar' | 'mail' | 'stats' | 'interview-summary' | 'offers' | 'profile' | 'admin' | 'guide'
 
 const pages: { id: Page; label: string; icon: string }[] = [
   { id: 'home', label: '首页', icon: 'home' },
@@ -32,7 +32,6 @@ const pageComponents: Record<Page, Component> = {
   profile: defineAsyncComponent(() => import('./ProductSettingsWorkspace.vue')),
   admin: defineAsyncComponent(() => import('./AdminDashboard.vue')),
   guide: defineAsyncComponent(() => import('./UserGuide.vue')),
-  bead: defineAsyncComponent(() => import('./ProductBeadStudio.vue')),
 }
 
 const activePage = ref<Page>('home')
@@ -40,11 +39,28 @@ const lastPageBeforeProfile = ref<Page>('home')
 const isAdmin = ref(false)
 const adminAccessLoaded = ref(false)
 const visiblePages = computed(() => pages.filter(item => item.id !== 'admin' || isAdmin.value))
-const mobilePages = computed(() => visiblePages.value.filter(item => item.id !== 'admin'))
+const mobilePrimaryIds = new Set<Page>(['home', 'applications', 'calendar', 'mail'])
+const mobilePrimaryPages = computed(() => visiblePages.value.filter(item => mobilePrimaryIds.has(item.id)))
+const mobileMorePages = computed(() => [
+  ...visiblePages.value.filter(item => item.id !== 'admin' && !mobilePrimaryIds.has(item.id)),
+  guidePage,
+])
+const mobileMoreOpen = ref(false)
+const mobileMoreActive = computed(() => mobileMoreOpen.value || mobileMorePages.value.some(item => item.id === activePage.value))
+const mobileMoreHasNotice = computed(() => pendingOfferCount.value > 0 || summaryBadgeVisible.value)
 const guidePage = { id: 'guide' as Page, label: '新手指南', icon: 'help-circle' }
 const lastPageBeforeGuide = ref<Page>('home')
 const guideCloseRequest = ref(0)
-const navigationItems = computed(() => mobileViewport.value ? [...mobilePages.value, guidePage] : [...visiblePages.value, guidePage])
+const navigationItems = computed(() => mobileViewport.value ? mobilePrimaryPages.value : [...visiblePages.value, guidePage])
+function shortMobileLabel(item: { id: Page; label: string }) {
+  if (item.id === 'applications') return '投递'
+  if (item.id === 'mail') return '邮件'
+  return item.label
+}
+function handleMobileMoreSelect(page: Page) {
+  mobileMoreOpen.value = false
+  handleNavigation(page)
+}
 const focusApplicationId = ref('')
 const applicationWorkspaceReady = ref(false)
 const primaryNavigation = ref<HTMLElement | null>(null)
@@ -167,19 +183,12 @@ function exitApplicationLocation() {
   window.history.replaceState(null, '', '#/applications')
   syncHash()
 }
-const beadEntryTrigger = createConsecutiveClickTrigger(10, 1500)
-
 function handleBrandClick() {
-  if (beadEntryTrigger.recordClick()) {
-    navigate('bead')
-    return
-  }
   navigate('home')
 }
 
 function closeGuide() { navigate(lastPageBeforeGuide.value === 'guide' ? 'home' : lastPageBeforeGuide.value) }
 function handleNavigation(page: Page) {
-  beadEntryTrigger.reset()
   if (page === 'guide' && activePage.value === 'guide') {
     guideCloseRequest.value += 1
     return
@@ -383,7 +392,7 @@ onBeforeUnmount(() => {
         </div>
       </div>
 
-      <nav id="primary-navigation" ref="primaryNavigation" :style="{ '--mobile-nav-count': String(navigationItems.length) }" aria-label="主要导航">
+      <nav id="primary-navigation" ref="primaryNavigation" :style="{ '--mobile-nav-count': String(mobileViewport ? navigationItems.length + 1 : navigationItems.length) }" aria-label="主要导航">
         <span class="nav-active-indicator" :style="navIndicatorStyle" aria-hidden="true"></span>
         <button
           v-for="item in navigationItems"
@@ -391,7 +400,7 @@ onBeforeUnmount(() => {
           type="button"
           :data-guide="item.id === 'guide' ? '' : undefined"
           :class="{
-            active: activePage === item.id,
+            active: activePage === item.id && !mobileMoreOpen,
             'guide-nav-item': item.id === 'guide',
             'has-badge': (item.id === 'mail' && mailBadgeVisible && store.pendingMailCount.value > 0) || (item.id === 'offers' && pendingOfferCount > 0)
           }"
@@ -403,15 +412,57 @@ onBeforeUnmount(() => {
                 ? `${item.label}，有更新`
                 : item.label"
           :aria-current="activePage === item.id ? 'page' : undefined"
-          @click="handleNavigation(item.id)"
+          @click="mobileMoreOpen = false; handleNavigation(item.id)"
         >
           <span class="nav-icon" aria-hidden="true"><AppIcon :name="item.icon" :size="18" /></span>
-          <span class="nav-copy"><strong>{{ item.label }}</strong></span>
+          <span class="nav-copy"><strong>{{ mobileViewport ? shortMobileLabel(item) : item.label }}</strong></span>
           <b v-if="item.id === 'mail' && mailBadgeVisible && store.pendingMailCount.value > 0" class="nav-badge" aria-hidden="true">{{ mailBadgeLabel }}</b>
           <b v-if="item.id === 'offers' && pendingOfferCount > 0" class="nav-badge" aria-hidden="true">{{ offerBadgeLabel }}</b>
           <span v-if="item.id === 'interview-summary' && summaryBadgeVisible" class="nav-status-dot" aria-hidden="true"></span>
         </button>
+        <button
+          v-if="mobileViewport"
+          type="button"
+          class="mobile-more-nav-btn"
+          :class="{ active: mobileMoreActive }"
+          :aria-expanded="mobileMoreOpen"
+          aria-controls="mobile-more-drawer"
+          aria-label="更多功能导航"
+          @click="mobileMoreOpen = !mobileMoreOpen"
+        >
+          <span class="nav-icon" aria-hidden="true"><AppIcon name="more-horizontal" :size="18" /></span>
+          <span class="nav-copy"><strong>更多</strong></span>
+          <span v-if="mobileMoreHasNotice" class="nav-status-dot" aria-hidden="true"></span>
+        </button>
       </nav>
+
+      <Teleport to="body">
+        <div v-if="mobileViewport && mobileMoreOpen" class="mobile-more-backdrop" @click.self="mobileMoreOpen = false">
+          <div id="mobile-more-drawer" class="mobile-more-sheet" role="dialog" aria-modal="true" aria-label="更多页面导航">
+            <div class="mobile-more-head">
+              <strong>更多功能</strong>
+              <button type="button" class="secondary icon-button compact-icon" aria-label="关闭更多菜单" @click="mobileMoreOpen = false">
+                <AppIcon name="close" :size="16" />
+              </button>
+            </div>
+            <div class="mobile-more-grid">
+              <button
+                v-for="item in mobileMorePages"
+                :key="item.id"
+                type="button"
+                class="mobile-more-item"
+                :class="{ active: activePage === item.id }"
+                @click="handleMobileMoreSelect(item.id)"
+              >
+                <span class="mobile-more-icon" aria-hidden="true"><AppIcon :name="item.icon" :size="20" /></span>
+                <span>{{ item.label }}</span>
+                <b v-if="item.id === 'offers' && pendingOfferCount > 0" class="mobile-more-badge">{{ offerBadgeLabel }}</b>
+                <span v-if="item.id === 'interview-summary' && summaryBadgeVisible" class="mobile-more-dot" aria-hidden="true"></span>
+              </button>
+            </div>
+          </div>
+        </div>
+      </Teleport>
 
       <span class="sr-status" role="status" aria-live="polite" aria-atomic="true">
         {{ store.pendingMailCount.value > 0 ? `有 ${store.pendingMailCount.value} 封待处理邮件` : '没有待处理邮件' }}
@@ -461,8 +512,8 @@ onBeforeUnmount(() => {
         'mail-page-shell': activePage === 'mail',
         'profile-page-shell': activePage === 'profile',
         'admin-page-shell': activePage === 'admin',
-        'interview-summary-page': activePage === 'interview-summary',
-        'bead-page-shell': activePage === 'bead'
+        'stats-page': activePage === 'stats',
+        'interview-summary-page': activePage === 'interview-summary'
       }"
     >
       <header v-show="activePage === 'applications'" class="topbar">
@@ -484,8 +535,7 @@ onBeforeUnmount(() => {
           'admin-content': activePage === 'admin',
           'stats-content': activePage === 'stats',
           'guide-content-shell': activePage === 'guide',
-          'interview-summary-content': activePage === 'interview-summary',
-          'bead-content': activePage === 'bead'
+          'interview-summary-content': activePage === 'interview-summary'
         }"
       >
         <KeepAlive :max="8">
@@ -502,6 +552,7 @@ onBeforeUnmount(() => {
         </KeepAlive>
       </div>
     </main>
+    <ConfigReminderModal />
   </div>
 </template>
 
@@ -532,8 +583,8 @@ onBeforeUnmount(() => {
   display: flex;
   width: var(--sidebar-width);
   flex-direction: column;
-  padding: 16px 12px 14px;
-  border-right: 1px solid var(--color-border);
+  padding: 18px 14px 16px;
+  border-right: 1px solid var(--color-rail);
   color: var(--rail-text);
   background: var(--rail-surface);
 }
@@ -550,7 +601,7 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   gap: 10px;
-  min-height: 36px;
+  min-height: 38px;
   padding: 4px 8px;
   border: 0;
   border-radius: var(--radius-md);
@@ -559,8 +610,8 @@ onBeforeUnmount(() => {
   text-align: left;
 }
 .brand:hover { background: var(--rail-hover); }
-.brand > img { width: 28px; height: 28px; flex: none; border-radius: 7px; }
-.brand strong { font-size: 16px; font-weight: 650; letter-spacing: -0.02em; white-space: nowrap; }
+.brand > img { width: 28px; height: 28px; flex: none; border-radius: 8px; box-shadow: var(--shadow-sm); }
+.brand strong { font-size: 16.5px; font-weight: 700; letter-spacing: -0.025em; white-space: nowrap; }
 
 .mobile-actions { display: none; }
 
@@ -571,9 +622,8 @@ onBeforeUnmount(() => {
   min-height: 0;
   flex: 1;
   flex-direction: column;
-  gap: 2px;
-  padding-top: 10px;
-  border-top: 1px solid var(--color-border);
+  gap: 3px;
+  padding-top: 8px;
   overflow-y: auto;
   scrollbar-width: thin;
 }
@@ -583,11 +633,22 @@ onBeforeUnmount(() => {
   z-index: 0;
   top: 0;
   left: 0;
-  border-radius: var(--radius-md);
+  border-radius: 11px;
   background: var(--rail-selected);
-  box-shadow: inset 3px 0 0 var(--rail-marker);
+  box-shadow: var(--shadow-sm), var(--card-inset-highlight, 0 0 0 transparent);
   pointer-events: none;
-  transition: transform 140ms var(--ease-out), opacity 140ms ease-out;
+  transition: transform 170ms var(--ease-out), opacity 140ms ease-out;
+}
+
+.nav-active-indicator::before {
+  content: '';
+  position: absolute;
+  left: 4px;
+  top: 9px;
+  bottom: 9px;
+  width: 3px;
+  border-radius: 999px;
+  background: var(--rail-marker);
 }
 
 nav button {
@@ -719,13 +780,19 @@ nav button.active:hover { background: transparent; }
 
 /* Main content area */
 .product-main {
-  --workspace-gutter: clamp(20px, 2vw, 32px);
+  --workspace-gutter: clamp(22px, 2.4vw, 36px);
   --workspace-inset: 0px;
   width: auto;
   min-width: 0;
+  min-height: 100dvh;
   margin-left: var(--sidebar-width);
-  padding: 20px var(--workspace-gutter) 32px;
-  background: var(--color-background);
+  padding: 22px var(--workspace-gutter) 36px;
+  background-color: var(--color-background);
+  background-image:
+    radial-gradient(ellipse 64% 46% at 88% 2%, var(--ambient-glow-1), transparent 68%),
+    radial-gradient(ellipse 52% 40% at 14% 12%, var(--ambient-glow-2), transparent 65%),
+    radial-gradient(ellipse 46% 36% at 54% 96%, var(--ambient-glow-3), transparent 70%);
+  background-attachment: fixed;
 }
 
 .topbar {
@@ -736,11 +803,13 @@ nav button.active:hover { background: transparent; }
   align-items: flex-start;
   justify-content: space-between;
   gap: 16px;
-  padding: 14px 16px;
-  margin-bottom: 14px;
+  padding: 14px 18px;
+  margin-bottom: 16px;
   border: 1px solid var(--color-border);
   border-radius: var(--radius-lg);
-  background: var(--color-card);
+  background: color-mix(in srgb, var(--color-card) 88%, transparent);
+  backdrop-filter: blur(12px);
+  box-shadow: var(--shadow-panel), var(--card-inset-highlight, 0 0 0 transparent);
 }
 
 .topbar-create {
@@ -759,7 +828,8 @@ nav button.active:hover { background: transparent; }
   width: min(1440px, 100%);
   margin: 0 auto;
 }
-.page-content.application-content {
+.page-content.application-content,
+.page-content.stats-content {
   width: 100%;
 }
 
@@ -774,8 +844,7 @@ nav button.active:hover { background: transparent; }
   }
   .product-main.calendar-page,
   .product-main.mail-page-shell,
-  .product-main.interview-summary-page,
-  .product-main.bead-page-shell {
+  .product-main.interview-summary-page {
     display: flex;
     height: 100dvh;
     min-height: 0;
@@ -783,24 +852,33 @@ nav button.active:hover { background: transparent; }
     padding-bottom: 16px;
     overflow: hidden;
   }
-  .product-main.bead-page-shell {
-    padding: 16px;
-  }
   .page-content.application-content,
   .page-content.calendar-content,
   .page-content.mail-content,
-  .page-content.interview-summary-content,
-  .page-content.bead-content {
+  .page-content.interview-summary-content {
     flex: 1;
     height: 100%;
     min-height: 0;
   }
-  .page-content.bead-content {
-    width: 100%;
-  }
   .page-content.application-content :deep(.workspace) {
     height: 100%;
     margin-top: 0;
+  }
+}
+
+@media (min-width: 1181px) and (min-height: 640px) {
+  .product-main.stats-page {
+    display: flex;
+    height: 100dvh;
+    min-height: 0;
+    flex-direction: column;
+    padding-bottom: 16px;
+    overflow: hidden;
+  }
+  .page-content.stats-content {
+    flex: 1;
+    height: 100%;
+    min-height: 0;
   }
 }
 
@@ -860,12 +938,15 @@ nav button.active:hover { background: transparent; }
   .nav-active-indicator { display: none; }
 
   nav button {
-    display: grid;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
     min-width: 0;
-    min-height: 46px;
-    height: 46px;
-    place-items: center;
-    padding: 4px 0;
+    min-height: 50px;
+    height: 50px;
+    padding: 4px 2px;
     color: var(--rail-text);
     background: transparent;
   }
@@ -875,18 +956,96 @@ nav button.active:hover { background: transparent; }
     color: var(--color-primary);
     background: var(--rail-selected);
   }
-  .nav-copy { display: none; }
+  .nav-copy {
+    display: block;
+    line-height: 1.1;
+  }
+  .nav-copy strong {
+    font-size: 10.5px;
+    font-weight: 550;
+  }
   .nav-badge {
     position: absolute;
-    top: 3px;
-    right: calc(50% - 18px);
+    top: 2px;
+    right: calc(50% - 20px);
     min-width: 16px;
     height: 16px;
     padding: 0 4px;
     font-size: 10px;
   }
-  .nav-status-dot { position: absolute; top: 5px; right: calc(50% - 14px); margin: 0; }
+  .nav-status-dot { position: absolute; top: 5px; right: calc(50% - 16px); margin: 0; }
   .sidebar-account { display: none; }
+}
+
+.mobile-more-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: flex-end;
+  background: rgba(15, 23, 42, 0.45);
+}
+.mobile-more-sheet {
+  width: 100%;
+  padding: 16px 16px calc(20px + env(safe-area-inset-bottom));
+  border-top: 1px solid var(--color-border);
+  border-radius: 16px 16px 0 0;
+  background: var(--color-card);
+  box-shadow: var(--shadow-lg);
+}
+.mobile-more-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 14px;
+}
+.mobile-more-head strong {
+  font-size: 15px;
+  font-weight: 650;
+  color: var(--color-foreground);
+}
+.mobile-more-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.mobile-more-item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 50px;
+  padding: 10px 14px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-background);
+  color: var(--color-foreground);
+  font-size: 13.5px;
+  font-weight: 550;
+  text-align: left;
+}
+.mobile-more-item.active {
+  color: var(--color-primary);
+  border-color: color-mix(in srgb, var(--color-primary) 42%, var(--color-border));
+  background: var(--surface-selected);
+}
+.mobile-more-badge {
+  margin-left: auto;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--color-primary);
+  color: var(--color-on-primary);
+  font-size: 11px;
+}
+.mobile-more-dot {
+  margin-left: auto;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--color-primary);
+}
+
+@media (max-width: 820px) {
 
   .product-main,
   .product-main.application-page,
@@ -901,13 +1060,6 @@ nav button.active:hover { background: transparent; }
     margin-left: 0;
     padding: 68px var(--workspace-gutter) calc(84px + env(safe-area-inset-bottom));
     overflow: visible;
-  }
-  .product-main.bead-page-shell {
-    height: 100dvh;
-    min-height: 100dvh;
-    margin-left: 0;
-    padding: 55px 0 calc(58px + env(safe-area-inset-bottom));
-    overflow: hidden;
   }
 
   .topbar { position: relative; top: auto; flex-wrap: wrap; gap: 10px; padding: 12px; }

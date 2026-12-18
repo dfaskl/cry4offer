@@ -91,7 +91,10 @@ class SqliteCompatibilityTest {
         admin.assignGroup("admin@example.com", registered.id(), Long.parseLong(group.groupId()));
         assertThat(admin.overview("admin@example.com").groups()).hasSize(1);
         admin.assignGroup("admin@example.com", registered.id(), null);
-        admin.deleteGroup("admin@example.com", Long.parseLong(group.groupId()));
+        // Removing the last member automatically deletes the now-empty group.
+        assertThat(admin.overview("admin@example.com").groups()).isEmpty();
+        var secondGroup = admin.createGroup("admin@example.com", "第二面试室");
+        admin.deleteGroup("admin@example.com", Long.parseLong(secondGroup.groupId()));
 
         MailInboxService mail = new MailInboxService(
             environment, secretCrypto, new LegacySecretCryptoWriter(secretCrypto)

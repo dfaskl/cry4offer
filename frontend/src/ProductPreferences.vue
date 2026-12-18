@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { onMounted, reactive, ref } from 'vue'
-import { api } from './api'
+import { onBeforeUnmount, onDeactivated, onMounted, reactive, ref } from 'vue'
+import { api, invalidateApiCache } from './api'
 import AppIcon from './AppIcon.vue'
 
 type ConfigView = { apiUrl: string; model: string; hasApiKey: boolean; lastFour: string }
@@ -16,6 +16,8 @@ const message = ref('')
 const error = ref('')
 
 onMounted(loadConfig)
+onDeactivated(hideStoredKey)
+onBeforeUnmount(hideStoredKey)
 
 function hideStoredKey() {
   showStoredKey.value = false
@@ -69,6 +71,7 @@ async function saveConfig() {
     form.clearApiKey = false
     hideStoredKey()
     showTypedKey.value = false
+    invalidateApiCache('/api/poc/ai-sandbox/status')
     message.value = '大模型 API 配置已保存'
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : '保存 AI 配置失败'

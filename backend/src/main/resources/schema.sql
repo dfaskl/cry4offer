@@ -14,8 +14,10 @@ UPDATE users SET display_name=split_part(email,'@',1) WHERE trim(display_name)='
 CREATE TABLE IF NOT EXISTS interview_groups (
   id BIGSERIAL PRIMARY KEY,
   name TEXT NOT NULL UNIQUE,
+  creator_user_id BIGINT REFERENCES users(id) ON DELETE SET NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+ALTER TABLE interview_groups ADD COLUMN IF NOT EXISTS creator_user_id BIGINT REFERENCES users(id) ON DELETE SET NULL;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS group_id BIGINT REFERENCES interview_groups(id) ON DELETE SET NULL;
 CREATE INDEX IF NOT EXISTS users_group_id_idx ON users(group_id);
 CREATE TABLE IF NOT EXISTS mcp_tokens (
@@ -137,34 +139,26 @@ CREATE TABLE IF NOT EXISTS collected_mails (
   UNIQUE(account_id,message_uid)
 );
 CREATE INDEX IF NOT EXISTS collected_mails_pending_idx ON collected_mails(user_id,processed_at,received_at DESC);
-CREATE TABLE IF NOT EXISTS bead_images (
-  id TEXT PRIMARY KEY,
+
+CREATE TABLE IF NOT EXISTS group_join_requests (
+  id BIGSERIAL PRIMARY KEY,
+  group_id BIGINT NOT NULL REFERENCES interview_groups(id) ON DELETE CASCADE,
   user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  name TEXT NOT NULL,
-  mime_type TEXT NOT NULL,
-  width INTEGER NOT NULL,
-  height INTEGER NOT NULL,
-  size_bytes INTEGER NOT NULL,
-  sha256 TEXT NOT NULL,
-  relative_path TEXT NOT NULL,
-  created_at BIGINT NOT NULL
+  status TEXT NOT NULL DEFAULT 'pending',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  reviewed_at TIMESTAMPTZ,
+  reviewed_by BIGINT REFERENCES users(id) ON DELETE SET NULL
 );
-CREATE INDEX IF NOT EXISTS bead_images_user_idx ON bead_images(user_id, created_at DESC);
-CREATE INDEX IF NOT EXISTS bead_images_sha_idx ON bead_images(user_id, sha256);
-CREATE TABLE IF NOT EXISTS bead_patterns (
-  id TEXT PRIMARY KEY,
+CREATE INDEX IF NOT EXISTS group_join_requests_group_status_idx ON group_join_requests(group_id, status);
+CREATE INDEX IF NOT EXISTS group_join_requests_user_status_idx ON group_join_requests(user_id, status);
+
+CREATE TABLE IF NOT EXISTS user_config_reminders (
+  id BIGSERIAL PRIMARY KEY,
   user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  name TEXT NOT NULL,
-  board_size INTEGER NOT NULL,
-  width INTEGER NOT NULL,
-  height INTEGER NOT NULL,
-  palette_id TEXT NOT NULL,
-  total_beads INTEGER NOT NULL DEFAULT 0,
-  completed_beads INTEGER NOT NULL DEFAULT 0,
-  thumbnail_data_url TEXT NOT NULL DEFAULT '',
-  source_image_id TEXT REFERENCES bead_images(id) ON DELETE SET NULL,
-  payload JSONB NOT NULL,
-  created_at BIGINT NOT NULL,
-  updated_at BIGINT NOT NULL
+  admin_user_id BIGINT REFERENCES users(id) ON DELETE SET NULL,
+  missing_items TEXT NOT NULL DEFAULT '[]',
+  note TEXT NOT NULL DEFAULT '',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  acknowledged_at TIMESTAMPTZ
 );
-CREATE INDEX IF NOT EXISTS bead_patterns_user_idx ON bead_patterns(user_id, updated_at DESC);
+CREATE INDEX IF NOT EXISTS user_config_reminders_user_ack_idx ON user_config_reminders(user_id, acknowledged_at);

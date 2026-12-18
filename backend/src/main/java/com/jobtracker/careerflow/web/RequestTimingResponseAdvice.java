@@ -18,6 +18,8 @@ public class RequestTimingResponseAdvice implements ResponseBodyAdvice<Object> {
     public Object beforeBodyWrite(Object body, MethodParameter returnType, MediaType contentType,
                                   Class<? extends HttpMessageConverter<?>> converterType,
                                   ServerHttpRequest request, ServerHttpResponse response) {
+        String path = request.getURI().getPath();
+        if (path != null && path.startsWith("/api/poc/auth/")) return body;
         String timing = RequestTiming.serverTiming();
         if (!timing.isEmpty()) response.getHeaders().set("Server-Timing", timing);
         return body;

@@ -41,6 +41,9 @@ function makeFakeToast(text: string, options: { classes?: string[]; hasButton?: 
     triggerClick(target: unknown = null) {
       for (const fn of listeners.get('click') || []) fn({ target })
     },
+    trigger(type: string, target: unknown = null) {
+      for (const fn of listeners.get(type) || []) fn({ target })
+    },
     isPopoverOpen: () => popoverOpen,
   }
   return element
@@ -114,6 +117,24 @@ describe('createGlobalToastController', () => {
     expect(toast.dataset.globalToast).toBe('open')
 
     vi.advanceTimersByTime(TOAST_DURATION_MS.error - TOAST_DURATION_MS.normal)
+    expect(toast.dataset.globalToast).toBe('closed')
+  })
+
+  it('pauses auto-dismiss on hover and resumes on mouseleave', () => {
+    const fakeRoot = { querySelectorAll: () => [] } as unknown as ParentNode
+    const controller = createGlobalToastController(fakeRoot)
+    const toast = makeFakeToast('投递已删除 撤销删除', { hasButton: true })
+
+    controller.processToast(toast as unknown as HTMLElement)
+    expect(TOAST_DURATION_MS.action).toBeGreaterThanOrEqual(8000)
+
+    vi.advanceTimersByTime(4000)
+    toast.trigger('mouseenter')
+    vi.advanceTimersByTime(20000)
+    expect(toast.dataset.globalToast).toBe('open')
+
+    toast.trigger('mouseleave')
+    vi.advanceTimersByTime(5000)
     expect(toast.dataset.globalToast).toBe('closed')
   })
 })

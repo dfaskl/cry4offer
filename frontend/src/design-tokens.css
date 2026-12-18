@@ -1,74 +1,90 @@
-/* Canonical design tokens for CareerFlow (Modern Minimal Productivity). */
+/* Canonical design tokens for Cry4Offer (Plan C: Airy Rhythm Personal Workspace — Amie / Notion Calendar inspired). */
 :root {
   color-scheme: light;
 
-  /* Neutral surfaces */
-  --color-background: #f7f8fa;
-  --color-canvas: #f7f8fa;
+  /* Neutral surfaces (airy, crisp, low-friction) */
+  --color-background: #f6f7fb;
+  --color-canvas: #f6f7fb;
   --color-card: #ffffff;
   --color-paper: #ffffff;
   --color-elevated: #ffffff;
-  --color-muted: #f2f4f7;
-  --surface-hover: #eceff4;
-  --surface-selected: #eef0fc;
+  --color-muted: #f1f3f9;
+  --color-surface-subtle: #f1f3f9;
+  --surface-hover: #eaeef7;
+  --color-surface-hover: #eaeef7;
+  --surface-selected: #eef0ff;
+
+  /* Ambient workspace glow */
+  --ambient-glow-1: rgba(99, 102, 241, 0.085);
+  --ambient-glow-2: rgba(52, 211, 153, 0.075);
+  --ambient-glow-3: rgba(244, 114, 182, 0.05);
 
   /* Navigation rail */
-  --rail-surface: #f1f3f6;
-  --rail-text: #475061;
-  --rail-muted: #667085;
-  --rail-current: #181c24;
-  --rail-active-text: #434ec0;
-  --rail-selected: #e7eafb;
-  --rail-hover: #e8ecf2;
+  --rail-surface: #f0f2f8;
+  --rail-text: #4c5569;
+  --rail-muted: #768096;
+  --rail-current: #141824;
+  --rail-active-text: #4c4fe0;
+  --rail-selected: #ffffff;
+  --rail-hover: rgba(255, 255, 255, 0.65);
   --rail-control-surface: #ffffff;
-  --rail-marker: #4f5bd5;
+  --rail-marker: #5b5fef;
 
   /* Typography colors */
-  --color-foreground: #181c24;
-  --color-card-foreground: #181c24;
-  --color-muted-foreground: #5f6878;
-  --color-secondary: #5f6878;
+  --color-foreground: #141824;
+  --color-card-foreground: #141824;
+  --color-muted-foreground: #626c80;
+  --color-secondary: #626c80;
 
-  /* Borders */
-  --color-border: #e4e7ec;
-  --color-border-strong: #cbd2dc;
-  --color-rail: #e4e7ec;
-  --paper-rule: rgba(79, 91, 213, 0.16);
+  /* Soft hairline borders (de-emphasized in favor of elevation & surface tone) */
+  --color-border: rgba(15, 23, 42, 0.075);
+  --color-border-strong: rgba(15, 23, 42, 0.14);
+  --color-rail: rgba(15, 23, 42, 0.065);
+  --paper-rule: rgba(91, 95, 239, 0.16);
 
-  /* Brand primary */
-  --color-primary: #4f5bd5;
-  --color-primary-hover: #424dc2;
+  /* Brand primary (vibrant modern indigo-violet) */
+  --color-primary: #5b5fef;
+  --color-primary-hover: #4a4ee0;
   --color-on-primary: #ffffff;
-  --color-accent: #4f5bd5;
-  --accent: #4f5bd5;
-  --color-ring: #4f5bd5;
+  --color-accent: #5b5fef;
+  --accent: #5b5fef;
+  --color-ring: #5b5fef;
 
   /* Semantic feedback */
-  --color-success: #1e8759;
-  --color-progress: #1e8759;
-  --color-warning: #b86e00;
-  --color-deadline: #c27803;
-  --color-destructive: #c93b3b;
-  --color-stage: #6e56cf;
+  --color-success: #168a5b;
+  --color-progress: #168a5b;
+  --color-warning: #c27803;
+  --color-deadline: #d97706;
+  --color-destructive: #d64545;
+  --color-stage: #7c5dfa;
 
-  /* Unified stage palette */
-  --stage-applied: #667085;
-  --stage-pending: #2e6fd9;
-  --stage-assessment: #c27803;
-  --stage-test: #b4690e;
-  --stage-interview: #6e56cf;
-  --stage-offer: #1e8759;
-  --stage-stopped: #c93b3b;
+  /* Unified stage palette (soft pastel-friendly tones) */
+  --stage-applied: #64748b;
+  --stage-pending: #3b82f6;
+  --stage-assessment: #d97706;
+  --stage-test: #c26d0a;
+  --stage-interview: #7c5dfa;
+  --stage-offer: #168a5b;
+  --stage-stopped: #d64545;
+
+  /* Soft pastel pill backgrounds */
+  --tint-applied: #f1f5f9;
+  --tint-pending: #eff6ff;
+  --tint-assessment: #fffbeb;
+  --tint-interview: #f3f0ff;
+  --tint-offer: #ecfdf5;
+  --tint-stopped: #fef2f2;
 
   /* Avatar */
-  --color-avatar-background: #eef0fc;
-  --color-avatar-foreground: #434ec0;
-  --color-avatar-border: #d4daf7;
+  --color-avatar-background: #eef0ff;
+  --color-avatar-foreground: #4c4fe0;
+  --color-avatar-border: rgba(91, 95, 239, 0.22);
 
   /* Typography */
-  --font-ui: "Inter", "Segoe UI", "PingFang SC", "Microsoft YaHei UI", system-ui, -apple-system, sans-serif;
+  --font-ui: "Inter", "PingFang SC", "Segoe UI", "Microsoft YaHei UI", system-ui, -apple-system, sans-serif;
   --font-display: var(--font-ui);
   --font-button: var(--font-ui);
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
 
   /* Spacing & sizing */
   --space-xs: 4px;
@@ -77,101 +93,118 @@
   --space-lg: 24px;
   --space-xl: 32px;
   --space-2xl: 48px;
-  --sidebar-width: 220px;
+  --sidebar-width: 228px;
   --control-height: 38px;
   --control-height-compact: 32px;
-  --workspace-panel-padding: 20px;
-  --workspace-gap: 16px;
+  --workspace-panel-padding: 22px;
+  --workspace-gap: 18px;
 
-  /* Radii (strict 3-tier system) */
-  --radius-sm: 6px;
-  --radius-md: 8px;
-  --radius-lg: 12px;
-  --radius-panel: 12px;
-  --radius-xl: 14px;
+  /* Radii (friendly, modern, tactile) */
+  --radius-sm: 8px;
+  --radius-md: 10px;
+  --radius-lg: 16px;
+  --radius-panel: 16px;
+  --radius-xl: 20px;
 
-  /* Shadows (only for elevated popovers/dialogs, never heavy glow) */
-  --shadow-sm: none;
-  --shadow-panel: none;
-  --shadow-float: 0 12px 32px rgba(16, 24, 40, 0.14);
-  --shadow-lg: 0 16px 40px rgba(16, 24, 40, 0.18);
+  /* Soft layered shadows (gentle lift without heavy muddiness) */
+  --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.04), 0 2px 6px rgba(15, 23, 42, 0.025);
+  --shadow-panel: 0 1px 2px rgba(15, 23, 42, 0.04), 0 8px 24px rgba(15, 23, 42, 0.035);
+  --shadow-float: 0 10px 30px rgba(15, 23, 42, 0.1), 0 2px 8px rgba(15, 23, 42, 0.05);
+  --shadow-lg: 0 20px 50px rgba(15, 23, 42, 0.14), 0 4px 12px rgba(15, 23, 42, 0.06);
+  --card-inset-highlight: none;
 
   /* Motion */
-  --duration-fast: 130ms;
-  --duration-normal: 180ms;
-  --duration-slow: 260ms;
+  --duration-fast: 140ms;
+  --duration-normal: 200ms;
+  --duration-slow: 280ms;
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 :root[data-theme="dark"] {
   color-scheme: dark;
 
-  /* Neutral surfaces */
-  --color-background: #111317;
-  --color-canvas: #111317;
-  --color-card: #181b20;
-  --color-paper: #181b20;
-  --color-elevated: #20242c;
-  --color-muted: #22262e;
-  --surface-hover: #282d37;
-  --surface-selected: #232842;
+  /* Neutral surfaces (deep midnight slate, never harsh pitch black) */
+  --color-background: #0e1017;
+  --color-canvas: #0e1017;
+  --color-card: #161923;
+  --color-paper: #161923;
+  --color-elevated: #1c202d;
+  --color-muted: #1e2330;
+  --color-surface-subtle: #1e2330;
+  --surface-hover: #252b3b;
+  --color-surface-hover: #252b3b;
+  --surface-selected: #232846;
+
+  /* Ambient workspace glow (subtle aurora) */
+  --ambient-glow-1: rgba(129, 140, 248, 0.11);
+  --ambient-glow-2: rgba(52, 211, 153, 0.075);
+  --ambient-glow-3: rgba(192, 132, 252, 0.065);
 
   /* Navigation rail */
-  --rail-surface: #0d0f13;
-  --rail-text: #a6b0c3;
-  --rail-muted: #7f8a9e;
-  --rail-current: #f0f3f8;
-  --rail-active-text: #a5b0ff;
-  --rail-selected: #1e2338;
-  --rail-hover: #191d24;
-  --rail-control-surface: #1b1f26;
-  --rail-marker: #7c89ff;
+  --rail-surface: #0b0d13;
+  --rail-text: #9fa9be;
+  --rail-muted: #768199;
+  --rail-current: #f3f5fa;
+  --rail-active-text: #b4bcff;
+  --rail-selected: #1a1f2e;
+  --rail-hover: rgba(255, 255, 255, 0.045);
+  --rail-control-surface: #181c27;
+  --rail-marker: #818cf8;
 
   /* Typography colors */
-  --color-foreground: #eef1f6;
-  --color-card-foreground: #eef1f6;
-  --color-muted-foreground: #9ba4b5;
-  --color-secondary: #9ba4b5;
+  --color-foreground: #f1f4fa;
+  --color-card-foreground: #f1f4fa;
+  --color-muted-foreground: #98a2b7;
+  --color-secondary: #98a2b7;
 
-  /* Borders */
-  --color-border: #2a2f38;
-  --color-border-strong: #3e4552;
-  --color-rail: #262b34;
-  --paper-rule: rgba(124, 137, 255, 0.22);
+  /* Subtle dark borders */
+  --color-border: rgba(255, 255, 255, 0.075);
+  --color-border-strong: rgba(255, 255, 255, 0.15);
+  --color-rail: rgba(255, 255, 255, 0.065);
+  --paper-rule: rgba(129, 140, 248, 0.24);
 
   /* Brand primary */
-  --color-primary: #7c89ff;
-  --color-primary-hover: #8f9bff;
-  --color-on-primary: #101426;
-  --color-accent: #7c89ff;
-  --accent: #7c89ff;
-  --color-ring: #7c89ff;
+  --color-primary: #818cf8;
+  --color-primary-hover: #969ffb;
+  --color-on-primary: #0f1324;
+  --color-accent: #818cf8;
+  --accent: #818cf8;
+  --color-ring: #818cf8;
 
   /* Semantic feedback */
-  --color-success: #4cc38a;
-  --color-progress: #4cc38a;
-  --color-warning: #e5a94c;
-  --color-deadline: #e5a94c;
-  --color-destructive: #f07575;
-  --color-stage: #a896f2;
+  --color-success: #4ad295;
+  --color-progress: #4ad295;
+  --color-warning: #f0b254;
+  --color-deadline: #f0b254;
+  --color-destructive: #f47c7c;
+  --color-stage: #b39dfa;
 
-  /* Unified stage palette (dark tuned) */
-  --stage-applied: #94a0b4;
-  --stage-pending: #6ba5f7;
-  --stage-assessment: #e5a94c;
-  --stage-test: #df9f44;
-  --stage-interview: #a896f2;
-  --stage-offer: #4cc38a;
-  --stage-stopped: #f07575;
+  /* Unified stage palette (dark luminous pastel) */
+  --stage-applied: #94a3b8;
+  --stage-pending: #6ea8fe;
+  --stage-assessment: #f0b254;
+  --stage-test: #eaa543;
+  --stage-interview: #b39dfa;
+  --stage-offer: #4ad295;
+  --stage-stopped: #f47c7c;
+
+  /* Soft dark translucent pill backgrounds */
+  --tint-applied: rgba(148, 163, 184, 0.13);
+  --tint-pending: rgba(110, 168, 254, 0.14);
+  --tint-assessment: rgba(240, 178, 84, 0.14);
+  --tint-interview: rgba(179, 157, 250, 0.15);
+  --tint-offer: rgba(74, 210, 149, 0.14);
+  --tint-stopped: rgba(244, 124, 124, 0.14);
 
   /* Avatar */
-  --color-avatar-background: #232842;
-  --color-avatar-foreground: #b8c2ff;
-  --color-avatar-border: #3a436e;
+  --color-avatar-background: rgba(129, 140, 248, 0.16);
+  --color-avatar-foreground: #c2c9ff;
+  --color-avatar-border: rgba(129, 140, 248, 0.32);
 
-  /* Shadows */
-  --shadow-sm: none;
-  --shadow-panel: none;
-  --shadow-float: 0 14px 36px rgba(0, 0, 0, 0.42);
-  --shadow-lg: 0 20px 48px rgba(0, 0, 0, 0.54);
+  /* Shadows & top inner specular highlight */
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.26), 0 4px 12px rgba(0, 0, 0, 0.18);
+  --shadow-panel: 0 2px 6px rgba(0, 0, 0, 0.3), 0 10px 28px rgba(0, 0, 0, 0.22);
+  --shadow-float: 0 14px 36px rgba(0, 0, 0, 0.45);
+  --shadow-lg: 0 22px 54px rgba(0, 0, 0, 0.56);
+  --card-inset-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.055);
 }

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
 import { useJobTrackerStore, type JobEvent } from './jobTrackerStore'
+import { shanghaiNowText } from './shanghaiTime'
 import { useCalendarEventCapacity } from './useCalendarEventCapacity'
 
 const store = useJobTrackerStore()
@@ -45,7 +46,7 @@ function firstOfMonth(date: Date) { return new Date(date.getFullYear(),date.getM
 function monthValue(date: Date) { return date.getFullYear()*12+date.getMonth() }
 function clampMonth(date: Date,bounds=applicationBounds.value) { const value=monthValue(date); return value<monthValue(bounds.first)?bounds.first:value>monthValue(bounds.last)?bounds.last:date }
 function key(date: Date) { return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}` }
-function nowText() { return new Date().toISOString().slice(0, 16).replace('T', ' ') }
+function nowText() { return shanghaiNowText() }
 function value(event: JobEvent, ...names: string[]) { for (const name of names) { const found = event[name]; if (found) return String(found) } return '' }
 function startOf(event: JobEvent) { return value(event, 'startsAt', 'start', 'date', 'at').replace('T', ' ') }
 function endOf(event: JobEvent) { return value(event, 'endsAt', 'end')?.replace('T', ' ') || startOf(event) }
@@ -115,7 +116,7 @@ function eventCompany(event: JobEvent) {
 
 <template>
   <section v-if="store.user.value" class="calendar-overview">
-    <div v-if="overdue.length" class="overdue-alert"><strong>{{ overdue.length }} 项日程已过期</strong><span>请在启用隔离写入后标记为完成或错过。</span></div>
+    <div v-if="overdue.length" class="overdue-alert"><strong>{{ overdue.length }} 项日程已过期</strong><span>当前为只读模式，开启写入权限后可标记为完成或错过。</span></div>
     <div class="calendar-layout">
       <section class="card month-card">
         <div class="calendar-head"><button class="secondary icon-button" type="button" :disabled="!canGoPrevious" aria-label="上一个月" title="上一个月" @click="move(-1)"><AppIcon name="chevron-left" /></button><strong>{{ monthTitle }}</strong><button class="secondary icon-button" type="button" :disabled="!canGoNext" aria-label="下一个月" title="下一个月" @click="move(1)"><AppIcon name="chevron-right" /></button></div>

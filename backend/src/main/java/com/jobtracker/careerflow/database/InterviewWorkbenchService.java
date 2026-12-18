@@ -102,7 +102,9 @@ public class InterviewWorkbenchService {
     public ObjectNode summarizeStreaming(String email, Consumer<ObjectNode> onQuestion, boolean force) throws Exception {
         String lockKey = email == null ? "" : email.trim().toLowerCase(Locale.ROOT);
         ReentrantLock lock = summaryLocks.computeIfAbsent(lockKey, ignored -> new ReentrantLock());
-        lock.lock();
+        if (!lock.tryLock()) {
+            throw new AiValidationException("已有正在进行的面试总结任务，请稍候");
+        }
         try { return summarizeStreamingLocked(email, onQuestion, force); }
         finally { lock.unlock(); }
     }
@@ -114,9 +116,6 @@ public class InterviewWorkbenchService {
         ArrayNode selected = summaryInput(reviews(snapshot.root()));
         if (selected.isEmpty()) throw new AiValidationException("请先在已完成的日程中记录面试回顾");
         JsonNode resume = workbench.path("resume");
-        if (!hasConfiguredResume(resume)) {
-            throw new AiValidationException("请先在个人主页配置至少一段实习或项目经历，再使用面试总结");
-        }
         String summaryKey = summaryFingerprint(selected, resume);
         boolean resumableJob = !force && workbench.path("summaryJob") instanceof ObjectNode savedJob
             && summaryKey.equals(savedJob.path("sourceKey").asText());

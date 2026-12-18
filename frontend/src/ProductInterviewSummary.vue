@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed, nextTick, onActivated, onDeactivated, ref, watch } from 'vue'
+import { computed, nextTick, onActivated, onDeactivated, reactive, ref, watch } from 'vue'
 import { api } from './api'
 import { notifyInterviewSummaryUpdated, summarizeInterviewReviewsStream } from './interviewSummary'
+import { renderSafeMarkdown } from './safeMarkdown'
 import { useJobTrackerStore, type JobApplication, type JobEvent } from './jobTrackerStore'
 import { confirmDialog } from './modalDialogs'
 import WorkspaceSkeleton from './WorkspaceSkeleton.vue'
@@ -44,7 +45,10 @@ const message = ref('')
 const selectedReviewId = ref('')
 const reviewDialog = ref<HTMLDialogElement | null>(null)
 const selectedTopicKey = ref('')
-const activeTopicKind = ref<'project' | 'knowledge' | 'other'>('project')
+const activeTopicKind = ref<'project' | 'knowledge' | 'other'>('knowledge')
+const questionQuery = ref('')
+const selfTestMode = ref(false)
+const revealedAnswers = reactive(new Set<string>())
 const activePane = ref<'reviews' | 'workbench'>('workbench')
 const reviewsCollapsed = ref(false)
 const workbenchScroll = ref<HTMLElement | null>(null)
@@ -107,7 +111,58 @@ const topicEntries = computed(() => activeTopics.value.map((topic, index) => ({
   count: topicCount(topic),
 })))
 const selectedTopic = computed(() => topicEntries.value.find(item => item.key === selectedTopicKey.value) || null)
+const filteredTopicQuestions = computed(() => {
+  const list = selectedTopic.value?.topic.questionAnswers || []
+  const keyword = questionQuery.value.trim().toLowerCase()
+  if (!keyword) return list
+  return list.filter(item =>
+    item.question.toLowerCase().includes(keyword)
+    || item.answer.toLowerCase().includes(keyword)
+    || (item.sourceQuestions || []).some(s => s.question.toLowerCase().includes(keyword))
+    || (item.rawQuestions || []).some(q => q.toLowerCase().includes(keyword))
+  )
+})
 const selectedReview = computed(() => reviews.value.find(item => item.event.id === selectedReviewId.value) || null)
+const reviewsById = computed(() => new Map(reviews.value.map(item => [String(item.event.id), item])))
+
+function toggleSelfTestMode() {
+  selfTestMode.value = !selfTestMode.value
+  revealedAnswers.clear()
+}
+function toggleRevealAnswer(key: string) {
+  if (revealedAnswers.has(key)) revealedAnswers.delete(key)
+  else revealedAnswers.add(key)
+}
+function exportSummaryMarkdown() {
+  const topics = summary.value?.topics || []
+  if (!topics.length) return
+  const groups: { kind: 'project' | 'knowledge' | 'other'; label: string; list: Topic[] }[] = [
+    { kind: 'project', label: '项目考点', list: projectTopics.value },
+    { kind: 'knowledge', label: '通用八股', list: knowledgeTopics.value },
+    { kind: 'other', label: '其他问题', list: otherTopics.value },
+  ]
+  const lines: string[] = ['# 面试考点总结', '']
+  for (const group of groups) {
+    if (!group.list.length) continue
+    lines.push(`## ${group.label}`, '')
+    for (const topic of group.list) {
+      lines.push(`### ${topic.name}（${topicCount(topic)} 题）`, '')
+      if (topic.summary) lines.push(topic.summary, '')
+      topic.questionAnswers.forEach((qa, idx) => {
+        lines.push(`#### Q${idx + 1}. ${qa.question}`, '')
+        lines.push(qa.answer || '（暂无讲解）', '')
+      })
+    }
+  }
+  const blob = new Blob([lines.join('\n')], { type: 'text/markdown;charset=utf-8' })
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = `面试考点总结-${new Date().toISOString().slice(0, 10)}.md`
+  link.click()
+  URL.revokeObjectURL(url)
+  message.value = '已导出面试考点 Markdown 文件'
+}
 
 const streamingBatch = computed(() => {
   const match = streamingStatus.value.match(/(?:第\s*)?(\d+)\s*[\/／]\s*(\d+)\s*批/)
@@ -150,7 +205,7 @@ async function loadState() {
 }
 
 async function summarize(force = false) {
-  if (!hasResume.value || !reviews.value.length || summarizing.value) return
+  if (!reviews.value.length || summarizing.value) return
   summarizing.value = true
   error.value = ''
   message.value = ''
@@ -171,6 +226,7 @@ async function summarize(force = false) {
     message.value = '面试考点总结已更新'
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : '考点汇总失败'
+    void loadState()
   } finally {
     summarizing.value = false
     streamingStatus.value = ''
@@ -178,7 +234,6 @@ async function summarize(force = false) {
 }
 
 async function onSummarizeClick() {
-  if (!hasResume.value) { goToResume(); return }
   const requiresFullRebuild = !!summary.value && (state.value?.requiresFullRebuild || (!summary.value.stale && !hasIncompleteAnswers.value))
   if (!requiresFullRebuild) { void summarize(false); return }
   const confirmed = await confirmDialog(
@@ -223,15 +278,33 @@ watch(topicEntries, entries => {
     <header class="summary-toolbar">
       <div class="toolbar-info">
         <span class="toolbar-hint">
-          {{ hasResume ? '考点汇总会结合你在个人主页维护的实习与项目经历。' : '请先配置至少一段实习或项目经历以启用面试总结。' }}
+          {{ hasResume ? '考点汇总会结合你在个人主页维护的实习与项目经历。' : '未配置实习/项目经历：仍可直接汇总通用八股与其他问题；补充简历后可关联项目考点。' }}
         </span>
         <button type="button" class="text-link resume-link" @click="goToResume">
-          {{ hasResume ? '查看我的简历' : '去配置简历' }}
+          {{ hasResume ? '查看我的简历' : '去补充简历（可选）' }}
         </button>
       </div>
       <div class="toolbar-actions">
         <button
-          v-if="hasResume"
+          v-if="summary?.topics?.length"
+          type="button"
+          class="secondary summarize-btn"
+          :class="{ active: selfTestMode }"
+          @click="toggleSelfTestMode"
+        >
+          <AppIcon name="eye" :size="15" />
+          <span>{{ selfTestMode ? '退出自测' : '遮挡自测' }}</span>
+        </button>
+        <button
+          v-if="summary?.topics?.length"
+          type="button"
+          class="secondary summarize-btn"
+          @click="exportSummaryMarkdown"
+        >
+          <AppIcon name="download" :size="15" />
+          <span>导出 MD</span>
+        </button>
+        <button
           type="button"
           class="primary-action summarize-btn"
           :disabled="summarizing || !reviews.length"
@@ -239,9 +312,6 @@ watch(topicEntries, entries => {
         >
           <AppIcon name="sparkles" :size="15" />
           <span>{{ primaryActionLabel }}</span>
-        </button>
-        <button v-else type="button" class="primary-action summarize-btn" @click="goToResume">
-          去配置简历
         </button>
       </div>
     </header>
@@ -304,14 +374,7 @@ watch(topicEntries, entries => {
         :class="{ 'mobile-pane-active': activePane === 'workbench' }"
         aria-labelledby="topic-title"
       >
-        <div v-if="!hasResume" class="resume-required">
-          <span class="resume-required-icon" aria-hidden="true"><AppIcon name="file-text" :size="22" /></span>
-          <h2>配置简历后即可汇总考点</h2>
-          <p>添加至少一段实习或项目经历后，系统会将面试问题与对应经历关联，并生成针对性的学习讲解。</p>
-          <button type="button" class="primary-action" @click="goToResume">前往个人主页配置简历</button>
-        </div>
-
-        <template v-else>
+        <template v-if="true">
           <div class="workbench-header">
             <div class="workbench-heading">
               <h2 id="topic-title" class="workbench-breadcrumb" aria-live="polite">
@@ -385,7 +448,7 @@ watch(topicEntries, entries => {
                   </div>
                   <div class="reference-answer">
                     <strong>学习讲解</strong>
-                    <p>{{ item.answer }}</p>
+                    <div class="md-body" v-html="renderSafeMarkdown(item.answer)"></div>
                   </div>
                 </li>
               </ol>
@@ -403,10 +466,14 @@ watch(topicEntries, entries => {
               <section v-if="selectedTopic.topic.questionAnswers?.length" class="detail-section">
                 <div class="detail-section-head">
                   <h4>归纳问题与讲解</h4>
-                  <span>{{ selectedTopic.topic.questionAnswers.length }} 题</span>
+                  <div class="qa-tools">
+                    <input v-model="questionQuery" type="search" class="qa-search" placeholder="搜索本主题问题或关键词…" aria-label="搜索面试问题" />
+                    <span>{{ filteredTopicQuestions.length }} / {{ selectedTopic.topic.questionAnswers.length }} 题</span>
+                  </div>
                 </div>
-                <ol class="question-answer-list">
-                  <li v-for="(item, index) in selectedTopic.topic.questionAnswers" :key="`${selectedTopic.key}:${index}:${item.question}`" class="question-answer">
+                <p v-if="!filteredTopicQuestions.length" class="empty-state">当前主题下没有匹配「{{ questionQuery }}」的问题。</p>
+                <ol v-else class="question-answer-list">
+                  <li v-for="(item, index) in filteredTopicQuestions" :key="`${selectedTopic.key}:${index}:${item.question}`" class="question-answer">
                     <div class="qa-head">
                       <span class="qa-index">Q{{ index + 1 }}</span>
                       <h5>{{ item.question }}</h5>
@@ -416,13 +483,31 @@ watch(topicEntries, entries => {
                       <summary>查看原始问法（{{ item.sourceQuestions?.length || item.rawQuestions?.length }}）</summary>
                       <ul>
                         <li v-for="(source, idx) in (item.sourceQuestions || item.rawQuestions || [])" :key="idx">
-                          {{ typeof source === 'string' ? source : source.question }}
+                          <template v-if="typeof source === 'string'">{{ source }}</template>
+                          <button
+                            v-else-if="source.eventId && reviewsById.has(source.eventId)"
+                            type="button"
+                            class="source-question-link"
+                            @click="openReview(source.eventId)"
+                          >
+                            <span>{{ source.question }}</span>
+                            <small>查看原面试记录 →</small>
+                          </button>
+                          <template v-else>{{ source.question }}</template>
                         </li>
                       </ul>
                     </details>
                     <div class="reference-answer">
                       <strong>学习讲解</strong>
-                      <p>{{ item.answer }}</p>
+                      <template v-if="selfTestMode && !revealedAnswers.has(`${selectedTopic.key}:${index}`)">
+                        <button type="button" class="secondary reveal-answer-btn" @click="toggleRevealAnswer(`${selectedTopic.key}:${index}`)">
+                          点击展开参考讲解（自测模式）
+                        </button>
+                      </template>
+                      <template v-else>
+                        <div class="md-body" v-html="renderSafeMarkdown(item.answer)"></div>
+                        <button v-if="selfTestMode" type="button" class="text-link hide-answer-btn" @click="toggleRevealAnswer(`${selectedTopic.key}:${index}`)">收起讲解</button>
+                      </template>
                     </div>
                   </li>
                 </ol>
@@ -878,6 +963,95 @@ watch(topicEntries, entries => {
   font-size: 13.5px;
   line-height: 1.75;
   white-space: pre-wrap;
+}
+
+.toolbar-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.summarize-btn.active {
+  color: var(--color-primary);
+  border-color: color-mix(in srgb, var(--color-primary) 42%, var(--color-border));
+  background: var(--surface-selected);
+}
+.qa-tools {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.qa-search {
+  width: 220px;
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-background);
+  color: var(--color-foreground);
+  font-size: 12.5px;
+}
+.source-question-link {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 2px 0;
+  border: 0;
+  background: transparent;
+  color: var(--color-foreground);
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+}
+.source-question-link small {
+  color: var(--color-primary);
+  font-size: 11.5px;
+}
+.source-question-link:hover span {
+  text-decoration: underline;
+}
+.reveal-answer-btn {
+  margin-top: 6px;
+  height: 32px;
+  padding: 0 12px;
+  font-size: 12.5px;
+}
+.hide-answer-btn {
+  margin-top: 6px;
+  font-size: 12px;
+}
+.md-body {
+  font-size: 13.5px;
+  line-height: 1.75;
+  color: var(--color-foreground);
+  overflow-wrap: anywhere;
+}
+.md-body :deep(p) { margin: 6px 0; }
+.md-body :deep(p:first-child) { margin-top: 0; }
+.md-body :deep(p:last-child) { margin-bottom: 0; }
+.md-body :deep(.md-list) { margin: 6px 0; padding-left: 20px; }
+.md-body :deep(.md-list li) { margin: 3px 0; }
+.md-body :deep(code) {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--color-muted);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12.5px;
+}
+.md-body :deep(.md-code) {
+  margin: 8px 0;
+  padding: 10px 12px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-background);
+  overflow-x: auto;
+}
+.md-body :deep(.md-code code) {
+  padding: 0;
+  background: transparent;
+  font-size: 12px;
+  line-height: 1.6;
 }
 
 @media (max-width: 900px) {

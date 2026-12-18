@@ -12,7 +12,8 @@ import { confirmDialog, promptDialog } from './modalDialogs'
 type AdminStatus = { enabled: boolean; requested: boolean; sandboxEnabled: boolean; message: string }
 type Summary = { totalUsers: number; enabledUsers: number; totalApplications: number; registrationOpen: boolean; registrationCodeEnabled: boolean; registrationCode: string; adminEmailConfigured: boolean }
 type User = { id: string; email: string; displayName: string; avatar: string; isAdmin: boolean; disabled: boolean; disabledAt: string; createdAt: string; lastActiveAt: string; applicationCount: number; eventCount: number; hasApiKey: boolean; hasMailAccount: boolean; hasResume: boolean; groupId: string; groupName: string }
-type InterviewGroup = { id: string; name: string; memberCount: number }
+type GroupMember = { id: string; email: string; displayName: string; isCreator: boolean }
+type InterviewGroup = { id: string; name: string; memberCount: number; creatorUserId?: string; creatorName?: string; members?: GroupMember[]; pendingRequestCount?: number }
 type Audit = { id: string; action: string; targetEmail: string; createdAt: string }
 type ApplicationDetail = { id: string; company: string; position: string; stage: string; status: string; appliedDate: string; city: string; channel: string; flow: { at: string; title: string }[] }
 type UserDetails = { user: { id: string; email: string }; applications: ApplicationDetail[]; totalApplications: number; truncated: boolean }
@@ -40,9 +41,21 @@ const adminView = ref<'overview' | 'audit'>('overview')
 const auditPage = ref(1)
 const auditPageSize = 10
 const newGroupName = ref('')
+const expandedGroupId = ref('')
+const reminderTarget = ref<User | null>(null)
+const reminderItems = ref<string[]>([])
+const reminderNote = ref('')
+const reminderError = ref('')
+const reminderBusy = ref(false)
 const editingNameId = ref('')
 const displayNameDraft = ref('')
 const displayNameError = ref('')
+
+const reminderOptionMeta = [
+  { key: 'api', label: '大模型 API', desc: '用于邮件识别、排期建议与面试考点汇总' },
+  { key: 'mail', label: '邮箱同步', desc: '接入个人邮箱自动拉取面试/笔试通知' },
+  { key: 'resume', label: '我的简历', desc: '维护实习与项目经历，供 AI 面试复盘参考' },
+] as const
 
 const actionLabels: Record<string, string> = {
   'disable-user': '停用账号',
@@ -50,8 +63,8 @@ const actionLabels: Record<string, string> = {
   'delete-user': '删除账号',
   'open-registration': '开放注册',
   'close-registration': '关闭注册',
-  'set-registration-code': '设置注册码',
-  'clear-registration-code': '清除注册码',
+  'set-registration-code': '设置邀请码',
+  'clear-registration-code': '清除邀请码',
   'view-user-details': '查看用户详情',
   'revoke-sessions': '撤销登录会话',
   'update-display-name': '修改用户昵称',
@@ -59,6 +72,8 @@ const actionLabels: Record<string, string> = {
   'delete-interview-group': '删除协作小组',
   'assign-interview-group': '分配协作小组',
   'remove-interview-group': '移出协作小组',
+  'set-group-creator': '指定小组创建者',
+  'remind-user-config': '发送配置提醒',
   'migrate-completed-ranges': '迁移旧时间段日程',
   'export-user-data': '导出用户数据'
 }
@@ -119,6 +134,10 @@ function onGlobalKeydown(event: KeyboardEvent) {
   if (event.key !== 'Escape') return
   if (openActionMenuId.value) {
     openActionMenuId.value = ''
+    return
+  }
+  if (reminderTarget.value) {
+    reminderTarget.value = null
     return
   }
   if (selected.value) {
@@ -213,7 +232,7 @@ async function toggleRegistration(event: Event) {
 
 async function saveRegistrationCode() {
   const code = registrationCode.value.trim()
-  if (code.length < 4) { error.value = '注册码至少需要 4 位'; return }
+  if (code.length < 4) { error.value = '邀请码至少需要 4 位'; return }
   loading.value = true
   error.value = ''
   message.value = ''
@@ -227,9 +246,9 @@ async function saveRegistrationCode() {
     registrationCodeJustSaved.value = true
     registrationCodeDirty.value = false
     await loadOverview()
-    message.value = '注册码已更新'
+    message.value = '邀请码已更新'
   } catch (cause) {
-    error.value = failure(cause, '更新注册码失败')
+    error.value = failure(cause, '更新邀请码失败')
   } finally {
     loading.value = false
   }
@@ -250,9 +269,9 @@ async function clearRegistrationCode() {
     registrationCodeJustSaved.value = false
     registrationCodeDirty.value = false
     await loadOverview()
-    message.value = '注册码已清除'
+    message.value = '邀请码已清除'
   } catch (cause) {
-    error.value = failure(cause, '清除注册码失败')
+    error.value = failure(cause, '清除邀请码失败')
   } finally {
     loading.value = false
   }
@@ -430,6 +449,99 @@ async function assignGroup(user: User, value: string) {
 }
 function assignGroupFromEvent(user: User, event: Event) { void assignGroup(user, (event.target as HTMLSelectElement).value) }
 
+function toggleGroupExpand(groupId: string) {
+  expandedGroupId.value = expandedGroupId.value === groupId ? '' : groupId
+}
+
+async function setGroupCreator(group: InterviewGroup, member: GroupMember) {
+  busyUser.value = `group-creator:${group.id}:${member.id}`
+  error.value = ''
+  message.value = ''
+  try {
+    await requestJson(`/api/poc/admin-sandbox/groups/${group.id}/creator`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ userId: Number(member.id) })
+    })
+    await loadOverview()
+    message.value = `已将 ${member.displayName} 设为「${group.name}」创建者`
+  } catch (cause) {
+    error.value = failure(cause, '指定小组创建者失败')
+  } finally {
+    busyUser.value = ''
+  }
+}
+
+async function removeGroupMember(group: InterviewGroup, member: GroupMember) {
+  const tip = group.memberCount <= 1
+    ? `移出 ${member.displayName} 后，「${group.name}」人数变为 0 将自动删除。确认移出吗？`
+    : `确认将 ${member.displayName} 移出「${group.name}」吗？`
+  if (!await confirmDialog(tip, { title: '移出小组成员', confirmText: '确认移出', tone: 'warning' })) return
+  busyUser.value = member.id
+  error.value = ''
+  message.value = ''
+  try {
+    await requestJson(`/api/poc/admin-sandbox/users/${member.id}/group`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ groupId: null })
+    })
+    await loadOverview()
+    message.value = `已将 ${member.displayName} 移出协作小组`
+  } catch (cause) {
+    error.value = failure(cause, '移出成员失败')
+  } finally {
+    busyUser.value = ''
+  }
+}
+
+function openReminderModal(user: User) {
+  openActionMenuId.value = ''
+  reminderTarget.value = user
+  reminderItems.value = [
+    !user.hasApiKey ? 'api' : '',
+    !user.hasMailAccount ? 'mail' : '',
+    !user.hasResume ? 'resume' : '',
+  ].filter(Boolean)
+  reminderNote.value = ''
+  reminderError.value = ''
+}
+
+function toggleReminderItem(key: string) {
+  if (reminderItems.value.includes(key)) {
+    reminderItems.value = reminderItems.value.filter(item => item !== key)
+  } else {
+    reminderItems.value = [...reminderItems.value, key]
+  }
+}
+
+async function sendReminder() {
+  const target = reminderTarget.value
+  if (!target) return
+  if (!reminderItems.value.length) {
+    reminderError.value = '请至少选择一项需要提醒的配置'
+    return
+  }
+  reminderBusy.value = true
+  reminderError.value = ''
+  error.value = ''
+  message.value = ''
+  try {
+    await requestJson(`/api/poc/admin-sandbox/users/${target.id}/reminders`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ missingItems: reminderItems.value, note: reminderNote.value.trim() })
+    })
+    reminderTarget.value = null
+    await loadOverview()
+    message.value = `已向 ${target.displayName || target.email} 发送配置提醒，对方下次进入系统时将弹窗提示`
+  } catch (cause) {
+    reminderError.value = failure(cause, '发送配置提醒失败')
+  } finally {
+    reminderBusy.value = false
+  }
+}
+
 async function deleteUser(user: User) {
   openActionMenuId.value = ''
   const confirmEmail = await promptDialog(`删除后无法恢复。请输入 ${user.email} 确认：`, {
@@ -504,6 +616,9 @@ function relativeDate(value: string) {
         </button>
       </header>
 
+      <p v-if="message" class="success" role="status">{{ message }}</p>
+      <p v-if="error" class="danger" role="alert">{{ error }}</p>
+
       <div v-if="adminView === 'overview'" class="admin-grid">
         <aside class="overview-column">
           <div class="summary-grid">
@@ -530,7 +645,7 @@ function relativeDate(value: string) {
             <div class="registration-row">
               <div>
                 <strong>开放新用户注册</strong>
-                <small>{{ overview.summary.registrationCodeEnabled ? '当前需验证注册码' : '当前无需注册码' }}</small>
+                <small>{{ overview.summary.registrationCodeEnabled ? '当前需验证邀请码' : '当前无需邀请码' }}</small>
               </div>
               <label class="switch-control">
                 <input
@@ -545,7 +660,7 @@ function relativeDate(value: string) {
               </label>
             </div>
 
-            <div class="registration-code" :class="{ 'registration-code-disabled': !overview.summary.registrationOpen }" :aria-disabled="!overview.summary.registrationOpen">
+            <div class="registration-code">
               <label for="admin-registration-code">注册邀请码</label>
               <div class="registration-code-row">
                 <input
@@ -556,13 +671,14 @@ function relativeDate(value: string) {
                   minlength="4"
                   maxlength="128"
                   autocomplete="off"
-                  :disabled="loading || !overview.summary.registrationOpen"
-                  :placeholder="overview.summary.registrationCodeEnabled ? '输入新注册码以更新' : '输入 4–128 位注册码'"
+                  :disabled="loading"
+                  :placeholder="overview.summary.registrationCodeEnabled ? '输入新邀请码以更新' : '输入 4–128 位邀请码'"
                   @input="registrationCodeJustSaved = false; registrationCodeDirty = true"
                 />
-                <button type="button" class="primary-action" :disabled="loading || !overview.summary.registrationOpen || registrationCode.trim().length < 4" @click="saveRegistrationCode">设置</button>
-                <button v-if="overview.summary.registrationCodeEnabled" type="button" class="secondary" :disabled="loading || !overview.summary.registrationOpen" @click="clearRegistrationCode">清除</button>
+                <button type="button" class="primary-action" :disabled="loading || registrationCode.trim().length < 4" @click="saveRegistrationCode">设置</button>
+                <button v-if="overview.summary.registrationCodeEnabled" type="button" class="secondary" :disabled="loading" @click="clearRegistrationCode">清除</button>
               </div>
+              <small v-if="!overview.summary.registrationOpen" class="hint">当前未开放注册；可提前设置邀请码，开启注册后立即生效。</small>
             </div>
 
             <div class="health-grid">
@@ -576,22 +692,65 @@ function relativeDate(value: string) {
           <section class="panel group-manager-card">
             <div class="panel-head-stack">
               <h2>面试协作小组</h2>
-              <p>同组成员会在首页共享一条日程时间轴。</p>
+              <p>同组成员会在首页共享日程时间轴与近期日程；人数归 0 时小组自动删除。</p>
             </div>
             <div class="group-create">
               <input v-model="newGroupName" maxlength="40" placeholder="输入小组名称，如：后端冲刺组" aria-label="新建协作小组名称" @keyup.enter="createGroup" />
               <button type="button" class="secondary" :disabled="busyUser === 'group' || !newGroupName.trim()" @click="createGroup">新建</button>
             </div>
             <div v-if="overview.groups.length" class="group-list">
-              <div v-for="group in overview.groups" :key="group.id" class="group-item">
-                <b>{{ group.name }}</b>
-                <small>{{ group.memberCount }} 人</small>
-                <button type="button" class="danger-icon icon-button" :disabled="busyUser === 'group:' + group.id" :aria-label="'删除小组 ' + group.name" :title="'删除小组 ' + group.name" @click="deleteGroup(group)">
-                  <AppIcon name="trash" :size="14" />
-                </button>
+              <div v-for="group in overview.groups" :key="group.id" class="group-card-wrap">
+                <div class="group-item">
+                  <button
+                    type="button"
+                    class="group-expand-trigger"
+                    :aria-expanded="expandedGroupId === group.id"
+                    @click="toggleGroupExpand(group.id)"
+                  >
+                    <b>{{ group.name }}</b>
+                    <small>
+                      {{ group.memberCount }} 人
+                      <template v-if="group.creatorName"> · 组长：{{ group.creatorName }}</template>
+                      <template v-if="group.pendingRequestCount"> · {{ group.pendingRequestCount }} 待审</template>
+                    </small>
+                  </button>
+                  <button type="button" class="danger-icon icon-button" :disabled="busyUser === 'group:' + group.id" :aria-label="'删除小组 ' + group.name" :title="'删除小组 ' + group.name" @click="deleteGroup(group)">
+                    <AppIcon name="trash" :size="14" />
+                  </button>
+                </div>
+                <div v-if="expandedGroupId === group.id" class="group-members-drawer">
+                  <div v-if="group.members && group.members.length" class="group-members-list">
+                    <div v-for="member in group.members" :key="member.id" class="group-member-row">
+                      <span class="group-member-name">
+                        <strong>{{ member.displayName }}</strong>
+                        <em v-if="member.isCreator" class="creator-tag">创建者</em>
+                      </span>
+                      <div class="group-member-actions">
+                        <button
+                          v-if="!member.isCreator"
+                          type="button"
+                          class="text-action"
+                          :disabled="busyUser === `group-creator:${group.id}:${member.id}`"
+                          @click="setGroupCreator(group, member)"
+                        >
+                          设为创建者
+                        </button>
+                        <button
+                          type="button"
+                          class="text-action danger"
+                          :disabled="busyUser === member.id"
+                          @click="removeGroupMember(group, member)"
+                        >
+                          移出
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                  <p v-else class="hint">该小组暂无成员，可在右侧用户列表中分配成员。</p>
+                </div>
               </div>
             </div>
-            <p v-else class="hint">暂无小组，可先新建再为用户分配。</p>
+            <p v-else class="hint">暂无小组，可先新建再为用户分配，或由用户自行创建。</p>
           </section>
         </aside>
 
@@ -684,6 +843,15 @@ function relativeDate(value: string) {
                       </div>
                       <div v-if="missingUserSetup(user).length" class="missing-chips">
                         <span v-for="item in missingUserSetup(user)" :key="item">缺{{ item }}</span>
+                        <button
+                          type="button"
+                          class="remind-inline-btn"
+                          :disabled="busyUser === user.id || user.disabled"
+                          :title="`提醒 ${user.displayName || user.email} 补全未配置项`"
+                          @click="openReminderModal(user)"
+                        >
+                          提醒
+                        </button>
                       </div>
                       <span v-else class="config-complete">配置完整</span>
                     </td>
@@ -709,6 +877,15 @@ function relativeDate(value: string) {
                             <AppIcon name="more-horizontal" :size="15" />
                           </button>
                           <div v-if="openActionMenuId === user.id" class="row-menu" role="menu">
+                            <button
+                              v-if="missingUserSetup(user).length && !user.disabled"
+                              type="button"
+                              role="menuitem"
+                              @click="openReminderModal(user)"
+                            >
+                              <AppIcon name="alert-triangle" :size="14" />
+                              <span>发送配置提醒</span>
+                            </button>
                             <button type="button" role="menuitem" @click="downloadUserData(user, 'raw')">
                               <AppIcon name="database" :size="14" />
                               <span>导出原始 JSON</span>
@@ -772,9 +949,10 @@ function relativeDate(value: string) {
     </template>
 
     <WorkspaceSkeleton v-else-if="loading" label="正在读取管理员数据" layout="columns" :count="2" />
-
-    <p v-if="message" class="success" role="status">{{ message }}</p>
-    <p v-if="error" class="danger" role="alert">{{ error }}</p>
+    <template v-else>
+      <p v-if="message" class="success" role="status">{{ message }}</p>
+      <p v-if="error" class="danger" role="alert">{{ error }}</p>
+    </template>
 
     <Teleport to="body">
       <div v-if="selected" class="modal-backdrop" @click.self="selected = null">
@@ -808,6 +986,63 @@ function relativeDate(value: string) {
               </ol>
             </article>
             <p v-if="!detail.applications.length" class="empty">该用户暂无投递记录</p>
+          </div>
+        </section>
+      </div>
+
+      <div v-if="reminderTarget" class="modal-backdrop" @click.self="reminderTarget = null">
+        <section class="reminder-modal" role="dialog" aria-modal="true" aria-labelledby="admin-reminder-title">
+          <button type="button" class="modal-close icon-button" aria-label="关闭提醒窗口" title="关闭" @click="reminderTarget = null">
+            <AppIcon name="close" :size="16" />
+          </button>
+          <header class="reminder-modal-head">
+            <h2 id="admin-reminder-title">发送配置提醒</h2>
+            <p>向 <strong>{{ reminderTarget.displayName || reminderTarget.email }}</strong>（{{ reminderTarget.email }}）发送弹窗提醒，对方进入系统时将收到提示。</p>
+          </header>
+
+          <div class="reminder-options">
+            <label
+              v-for="opt in reminderOptionMeta"
+              :key="opt.key"
+              class="reminder-option"
+              :class="{ checked: reminderItems.includes(opt.key) }"
+            >
+              <input
+                type="checkbox"
+                :checked="reminderItems.includes(opt.key)"
+                @change="toggleReminderItem(opt.key)"
+              />
+              <div>
+                <strong>
+                  {{ opt.label }}
+                  <em
+                    v-if="(opt.key === 'api' && !reminderTarget.hasApiKey) || (opt.key === 'mail' && !reminderTarget.hasMailAccount) || (opt.key === 'resume' && !reminderTarget.hasResume)"
+                    class="unconfigured-tag"
+                  >未配置</em>
+                  <em v-else class="configured-tag">已配置</em>
+                </strong>
+                <small>{{ opt.desc }}</small>
+              </div>
+            </label>
+          </div>
+
+          <label class="reminder-note-field">
+            <span>补充说明（选填）</span>
+            <textarea
+              v-model="reminderNote"
+              rows="3"
+              maxlength="300"
+              placeholder="例如：建议先完成邮箱同步与大模型 API 配置，开启自动邮件识别。"
+            ></textarea>
+          </label>
+
+          <p v-if="reminderError" class="danger" data-inline-feedback role="alert">{{ reminderError }}</p>
+
+          <div class="reminder-modal-actions">
+            <button type="button" class="secondary" :disabled="reminderBusy" @click="reminderTarget = null">取消</button>
+            <button type="button" class="primary-action" :disabled="reminderBusy || !reminderItems.length" @click="sendReminder">
+              {{ reminderBusy ? '正在发送…' : '发送弹窗提醒' }}
+            </button>
           </div>
         </section>
       </div>
@@ -1702,6 +1937,187 @@ function relativeDate(value: string) {
     grid-template-columns: 1fr;
     gap: 2px;
   }
+}
+
+.group-card-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.group-expand-trigger {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.group-expand-trigger b {
+  font-size: 13.5px;
+}
+.group-expand-trigger small {
+  font-size: 11.5px;
+  color: var(--color-muted-foreground);
+}
+.group-members-drawer {
+  padding: 8px 10px;
+  border-radius: var(--radius-md);
+  border: 1px dashed var(--color-border);
+  background: var(--color-background);
+}
+.group-members-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.group-member-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12.5px;
+}
+.group-member-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.creator-tag {
+  font-style: normal;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 600;
+  background: color-mix(in srgb, var(--color-primary) 14%, transparent);
+  color: var(--color-primary);
+}
+.group-member-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+.text-action {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--color-primary);
+  font-size: 12px;
+  cursor: pointer;
+}
+.text-action.danger {
+  color: var(--color-destructive);
+}
+.text-action:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.remind-inline-btn {
+  padding: 1px 8px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--color-primary) 40%, var(--color-border));
+  background: color-mix(in srgb, var(--color-primary) 10%, var(--color-card));
+  color: var(--color-primary);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.remind-inline-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.reminder-modal {
+  position: relative;
+  width: min(480px, 100%);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 22px 24px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  background: var(--color-card);
+  color: var(--color-foreground);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.28);
+}
+.reminder-modal-head h2 {
+  margin: 0;
+  font-size: 17px;
+}
+.reminder-modal-head p {
+  margin: 5px 0 0;
+  font-size: 13px;
+  color: var(--color-muted-foreground);
+}
+.reminder-options {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.reminder-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-background);
+  cursor: pointer;
+}
+.reminder-option.checked {
+  border-color: color-mix(in srgb, var(--color-primary) 50%, var(--color-border));
+  background: color-mix(in srgb, var(--color-primary) 6%, var(--color-background));
+}
+.reminder-option input {
+  margin-top: 2px;
+}
+.reminder-option strong {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13.5px;
+}
+.reminder-option small {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--color-muted-foreground);
+}
+.unconfigured-tag,
+.configured-tag {
+  font-style: normal;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+}
+.unconfigured-tag {
+  background: color-mix(in srgb, #d97706 16%, transparent);
+  color: #d97706;
+}
+.configured-tag {
+  background: color-mix(in srgb, #2e8b6e 14%, transparent);
+  color: #2e8b6e;
+}
+.reminder-note-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+}
+.reminder-note-field textarea {
+  resize: vertical;
+  min-height: 70px;
+}
+.reminder-modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
 }
 </style>
 

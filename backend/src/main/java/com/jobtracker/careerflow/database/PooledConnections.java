@@ -19,7 +19,20 @@ import java.util.concurrent.ConcurrentHashMap;
 public final class PooledConnections {
     private static final ConcurrentHashMap<String, HikariDataSource> POOLS = new ConcurrentHashMap<>();
 
+    static {
+        Runtime.getRuntime().addShutdownHook(new Thread(PooledConnections::closeAll, "careerflow-pool-shutdown"));
+    }
+
     private PooledConnections() {}
+
+    public static void closeAll() {
+        for (String key : POOLS.keySet()) {
+            HikariDataSource source = POOLS.remove(key);
+            if (source != null) {
+                try { source.close(); } catch (RuntimeException ignored) { }
+            }
+        }
+    }
 
     public static Connection open(LegacyDatabaseUrl database, Properties properties) throws SQLException {
         String username = properties.getProperty("user", "");
@@ -42,14 +55,14 @@ public final class PooledConnections {
             if (properties.getProperty("user") != null) config.setUsername(properties.getProperty("user"));
             if (properties.getProperty("password") != null) config.setPassword(properties.getProperty("password"));
             config.setPoolName("job-tracker-" + Integer.toHexString(database.jdbcUrl().hashCode()));
-            config.setMaximumPoolSize(database.isSqlite() ? 1 : 5);
+            config.setMaximumPoolSize(database.isSqlite() ? 4 : 5);
             config.setMinimumIdle(0);
             config.setConnectionTimeout(10_000);
             config.setValidationTimeout(3_000);
             config.setIdleTimeout(300_000);
             config.setMaxLifetime(1_500_000);
             if (database.isSqlite()) {
-                config.setConnectionInitSql("PRAGMA foreign_keys=ON");
+                config.setConnectionInitSql("PRAGMA foreign_keys=ON; PRAGMA synchronous=NORMAL");
                 config.addDataSourceProperty("busy_timeout", "15000");
                 config.addDataSourceProperty("journal_mode", "WAL");
             } else {

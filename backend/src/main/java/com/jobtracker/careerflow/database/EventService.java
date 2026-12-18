@@ -23,7 +23,7 @@ import java.util.Properties;
 
 @Component
 public class EventService {
-    private static final int MAX_EVENTS = 1_000;
+    private static final int MAX_EVENTS = 5_000;
     private static final int MAX_TIMELINE_USERS = 200;
     private static final Logger LOGGER = LoggerFactory.getLogger(EventService.class);
 
@@ -53,7 +53,7 @@ public class EventService {
              )) {
             statement.setString(1, normalizeEmail(email));
             try (ResultSet result = statement.executeQuery()) {
-                if (!result.next()) throw new SandboxDataNotFoundException("测试库中没有当前账号的数据副本");
+                if (!result.next()) throw new SandboxDataNotFoundException("未找到当前账号的业务数据");
                 return mutator.page(result.getString(1), MAX_EVENTS);
             }
         }
@@ -100,7 +100,7 @@ public class EventService {
         try (PreparedStatement statement = connection.prepareStatement(sql)) {
             statement.setString(1, normalizeEmail(email));
             try (ResultSet result = statement.executeQuery()) {
-                if (!result.next()) throw new SandboxDataNotFoundException("测试库中没有当前账号的数据副本");
+                if (!result.next()) throw new SandboxDataNotFoundException("未找到当前账号的业务数据");
                 return new UserDocument(result.getLong(1), result.getString(2));
             }
         }
@@ -158,8 +158,12 @@ public class EventService {
                     groupId = result.getObject("group_id") == null ? "" : String.valueOf(result.getLong("group_id"));
                     groupName = result.getString("group_name") == null ? "" : result.getString("group_name");
                     try {
-                        List<SharedEvent> events = sharedEvents(mutator.page(result.getString("data"), MAX_EVENTS));
-                        if (!events.isEmpty()) timelines.add(new UserTimeline(result.getString("email"), result.getString("display_name"), events));
+                        EventPage page = mutator.page(result.getString("data"), MAX_EVENTS);
+                        List<SharedEvent> pointEvents = sharedEvents(page);
+                        List<SharedEvent> allEvents = sharedAllEvents(page);
+                        if (!groupId.isBlank() || !pointEvents.isEmpty() || !allEvents.isEmpty()) {
+                            timelines.add(new UserTimeline(result.getString("email"), result.getString("display_name"), pointEvents, allEvents));
+                        }
                     } catch (Exception exception) {
                         LOGGER.warn("Skipping invalid shared timeline for user {}", result.getLong("id"), exception);
                     }
@@ -170,18 +174,32 @@ public class EventService {
     }
 
     static List<SharedEvent> sharedEvents(EventPage page) {
+        return sharedAllEvents(page).stream()
+            .filter(event -> isPointEvent(event.startsAt(), event.endsAt()))
+            .toList();
+    }
+
+    static List<SharedEvent> sharedAllEvents(EventPage page) {
         Map<String, String> companiesByApplication = new HashMap<>();
+        Map<String, String> positionsByApplication = new HashMap<>();
         for (var application : page.applications()) {
-            if (!application.id().isBlank() && !application.company().isBlank()) {
-                companiesByApplication.putIfAbsent(application.id(), application.company().trim());
+            if (!application.id().isBlank()) {
+                if (!application.company().isBlank()) {
+                    companiesByApplication.putIfAbsent(application.id(), application.company().trim());
+                }
+                if (!application.position().isBlank()) {
+                    positionsByApplication.putIfAbsent(application.id(), application.position().trim());
+                }
             }
         }
         return page.events().stream()
             .filter(event -> !event.completed() && !event.missed() && !event.abandoned())
-            .filter(event -> isPointEvent(event.startsAt(), event.endsAt()))
             .map(event -> new SharedEvent(
                 event.id(), event.type(), event.title(), event.startsAt(), event.endsAt(),
-                companiesByApplication.getOrDefault(event.applicationId(), event.company())
+                companiesByApplication.getOrDefault(event.applicationId(), event.company()),
+                positionsByApplication.getOrDefault(event.applicationId(), event.position()),
+                event.location(),
+                event.notes()
             ))
             .sorted(Comparator.comparing(SharedEvent::startsAt).thenComparing(SharedEvent::id))
             .toList();
@@ -230,10 +248,21 @@ public class EventService {
         String title,
         String startsAt,
         String endsAt,
-        String company
-    ) {}
+        String company,
+        String position,
+        String location,
+        String notes
+    ) {
+        public SharedEvent(String id, String type, String title, String startsAt, String endsAt, String company) {
+            this(id, type, title, startsAt, endsAt, company, "", "", "");
+        }
+    }
 
-    public record UserTimeline(String email, String displayName, List<SharedEvent> events) {}
+    public record UserTimeline(String email, String displayName, List<SharedEvent> events, List<SharedEvent> allEvents) {
+        public UserTimeline(String email, String displayName, List<SharedEvent> events) {
+            this(email, displayName, events, events);
+        }
+    }
     public record SharedTimelines(String groupId, String groupName, List<UserTimeline> users) {}
 
     public static class SandboxDisabledException extends RuntimeException {

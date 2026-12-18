@@ -27,10 +27,18 @@ public class AccountService {
     public boolean enabled(){return sandbox.status().enabled();}
     public Optional<LegacyUser> findByEmail(String email)throws Exception{return find("email",normalize(email));}
     public Optional<LegacyUser> findById(long id)throws Exception{return find("id",id);}
+    public Optional<LegacyUser> findLightByEmail(String email)throws Exception{return findLight("email",normalize(email));}
+    public Optional<LegacyUser> findLightById(long id)throws Exception{return findLight("id",id);}
     private Optional<LegacyUser> find(String field,Object value)throws Exception{
         try(Connection connection=open();PreparedStatement statement=connection.prepareStatement(
             "SELECT u.id,u.email,u.password_salt,u.password_hash,u.disabled_at IS NOT NULL AS disabled,u.display_name,d.data::text AS user_data FROM users u LEFT JOIN user_data d ON d.user_id=u.id WHERE u."+field+"=?")){
             statement.setObject(1,value);try(ResultSet r=statement.executeQuery()){return r.next()?Optional.of(new LegacyUser(r.getLong(1),r.getString(2),r.getString(3),r.getString(4),r.getBoolean(5),r.getString(6),profileAvatar(r.getString(7)))):Optional.empty();}
+        }
+    }
+    private Optional<LegacyUser> findLight(String field,Object value)throws Exception{
+        try(Connection connection=open();PreparedStatement statement=connection.prepareStatement(
+            "SELECT id,email,password_salt,password_hash,disabled_at IS NOT NULL AS disabled,display_name FROM users WHERE "+field+"=?")){
+            statement.setObject(1,value);try(ResultSet r=statement.executeQuery()){return r.next()?Optional.of(new LegacyUser(r.getLong(1),r.getString(2),r.getString(3),r.getString(4),r.getBoolean(5),r.getString(6),"")):Optional.empty();}
         }
     }
     public boolean registrationOpen()throws Exception{
@@ -48,8 +56,9 @@ public class AccountService {
         PasswordRecord record=passwords.create(password);
         try(Connection c=open()){
             c.setAutoCommit(false);
+            String initialDisplayName=resolveUniqueDefaultDisplayName(c,defaultDisplayName(clean));
             try(PreparedStatement s=c.prepareStatement("INSERT INTO users(email,password_salt,password_hash,display_name) VALUES(?,?,?,?) RETURNING id,email,display_name")){
-                s.setString(1,clean);s.setString(2,record.salt());s.setString(3,record.hash());s.setString(4,defaultDisplayName(clean));
+                s.setString(1,clean);s.setString(2,record.salt());s.setString(3,record.hash());s.setString(4,initialDisplayName);
                 long id;String saved;String displayName;
                 try(ResultSet r=s.executeQuery()){r.next();id=r.getLong(1);saved=r.getString(2);displayName=r.getString(3);}
                 try(PreparedStatement d=c.prepareStatement("INSERT INTO user_data(user_id,data) VALUES(?,?::jsonb)")){d.setLong(1,id);d.setString(2,"{\"applications\":[],\"events\":[],\"settings\":{}}");d.executeUpdate();}
@@ -60,12 +69,24 @@ public class AccountService {
     public LegacyUser updateDisplayName(String email,String displayName)throws Exception{
         String clean=displayName==null?"":displayName.trim().replaceAll("\\s+"," ");
         if(clean.isBlank()||clean.length()>32)throw new AccountValidationException("昵称长度需为 1–32 个字符");
-        try(Connection c=open();PreparedStatement s=c.prepareStatement(
-            "UPDATE users SET display_name=? WHERE lower(email)=? AND disabled_at IS NULL RETURNING id,email,password_salt,password_hash,display_name")){
-            s.setString(1,clean);s.setString(2,normalize(email));
-            try(ResultSet r=s.executeQuery()){
-                if(!r.next())throw new AccountForbiddenException("当前账户不可用");
-                return new LegacyUser(r.getLong(1),r.getString(2),r.getString(3),r.getString(4),false,r.getString(5));
+        String normalized=normalize(email);
+        try(Connection c=open()){
+            long userId;
+            try(PreparedStatement lookup=c.prepareStatement("SELECT id FROM users WHERE lower(email)=? AND disabled_at IS NULL")){
+                lookup.setString(1,normalized);
+                try(ResultSet r=lookup.executeQuery()){
+                    if(!r.next())throw new AccountForbiddenException("当前账户不可用");
+                    userId=r.getLong(1);
+                }
+            }
+            ensureDisplayNameUnique(c,clean,userId);
+            try(PreparedStatement s=c.prepareStatement(
+                "UPDATE users SET display_name=? WHERE id=? RETURNING id,email,password_salt,password_hash,display_name")){
+                s.setString(1,clean);s.setLong(2,userId);
+                try(ResultSet r=s.executeQuery()){
+                    if(!r.next())throw new AccountForbiddenException("当前账户不可用");
+                    return new LegacyUser(r.getLong(1),r.getString(2),r.getString(3),r.getString(4),false,r.getString(5));
+                }
             }
         }
     }
@@ -86,6 +107,7 @@ public class AccountService {
                         userId=r.getLong(1);document=r.getString(2);
                     }
                 }
+                ensureDisplayNameUnique(c,clean,userId);
                 try(PreparedStatement update=c.prepareStatement("UPDATE users SET display_name=? WHERE id=?")){
                     update.setString(1,clean);update.setLong(2,userId);update.executeUpdate();
                 }
@@ -140,7 +162,31 @@ public class AccountService {
     }
     private String normalize(String value){return value==null?"":value.trim().toLowerCase(Locale.ROOT);}
     private boolean uniqueViolation(SQLException exception){String message=exception.getMessage();return "23505".equals(exception.getSQLState())||exception.getErrorCode()==19||(message!=null&&message.toLowerCase(Locale.ROOT).contains("unique constraint"));}
-    private String defaultDisplayName(String email){int separator=email.indexOf('@');return separator>0?email.substring(0,separator):email;}
+    private String defaultDisplayName(String email){int separator=email.indexOf('@');String base=separator>0?email.substring(0,separator):email;return base.length()>32?base.substring(0,32):base;}
+    private boolean displayNameExists(Connection c,String name,Long excludeUserId)throws Exception{
+        String sql=excludeUserId==null
+            ?"SELECT 1 FROM users WHERE lower(trim(display_name))=lower(?)"
+            :"SELECT 1 FROM users WHERE lower(trim(display_name))=lower(?) AND id<>?";
+        try(PreparedStatement s=c.prepareStatement(sql)){
+            s.setString(1,name);
+            if(excludeUserId!=null)s.setLong(2,excludeUserId);
+            try(ResultSet r=s.executeQuery()){return r.next();}
+        }
+    }
+    private void ensureDisplayNameUnique(Connection c,String name,long userId)throws Exception{
+        if(displayNameExists(c,name,userId))throw new AccountConflictException("该用户名已被使用，请换一个名称");
+    }
+    private String resolveUniqueDefaultDisplayName(Connection c,String base)throws Exception{
+        String seed=base==null||base.isBlank()?"user":base.trim();
+        if(!displayNameExists(c,seed,null))return seed;
+        for(int suffix=2;suffix<=9999;suffix++){
+            String tail=String.valueOf(suffix);
+            String prefix=seed.length()+tail.length()>32?seed.substring(0,32-tail.length()):seed;
+            String candidate=prefix+tail;
+            if(!displayNameExists(c,candidate,null))return candidate;
+        }
+        return seed;
+    }
     private String profileAvatar(String json){try{String value=objectMapper.readTree(json==null?"{}":json).path("settings").path("profileAvatar").asText("");return value.startsWith("data:image/")?value:"";}catch(Exception ignored){return "";}}
     private void validateAvatar(String avatar){
         if(avatar.isBlank())return;

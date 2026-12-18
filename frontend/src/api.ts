@@ -15,11 +15,22 @@ export async function jsonFetch<T = Record<string, unknown>>(
   return { response, body }
 }
 
+let unauthorizedHandler: (() => void) | null = null
+
+export function setUnauthorizedHandler(handler: (() => void) | null) {
+  unauthorizedHandler = handler
+}
+
 export async function api<T>(url: string, init: ApiRequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers)
   if (init.body && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json')
   const { response, body } = await jsonFetch<Record<string, unknown>>(url, { cache: 'no-store', credentials: 'same-origin', ...init, headers })
-  if (!response.ok) throw new ApiError(String(body.message || `请求失败（${response.status}）`), response.status)
+  if (!response.ok) {
+    if (response.status === 401 && !url.startsWith('/api/poc/auth/')) {
+      unauthorizedHandler?.()
+    }
+    throw new ApiError(String(body.message || `请求失败（${response.status}）`), response.status)
+  }
   return body as T
 }
 

@@ -1,5 +1,5 @@
 import { computed, ref } from 'vue'
-import { api, ApiError, clearApiCache } from './api'
+import { api, ApiError, clearApiCache, setUnauthorizedHandler } from './api'
 
 export type User = { id: string; email: string; displayName?: string; avatar?: string }
 export type JobApplication = Record<string, unknown> & {
@@ -29,6 +29,7 @@ const pendingMailCount = computed(() => mailInbox.value.pendingCount)
 const newApplicationRequest = ref(0)
 const applicationDetailRequest = ref({ applicationId: '', sequence: 0 })
 let refreshPromise: Promise<void> | null = null
+let refreshRequestId = 0
 let mailInboxReadPromise: Promise<void> | null = null
 let mailInboxSyncPromise: Promise<void> | null = null
 let mailInboxRequestId = 0
@@ -36,6 +37,7 @@ let sessionGeneration = 0
 
 function resetSessionRequests() {
   sessionGeneration += 1
+  refreshRequestId += 1
   mailInboxRequestId += 1
   loading.value = false
   refreshPromise = null
@@ -43,24 +45,39 @@ function resetSessionRequests() {
   mailInboxSyncPromise = null
 }
 
+function clearLocalSession() {
+  clearApiCache()
+  resetSessionRequests()
+  user.value = null
+  data.value = { applications: [], events: [] }
+  mailInbox.value = { accounts: [], messages: [], pendingCount: 0 }
+  applicationDetailRequest.value = { applicationId: '', sequence: applicationDetailRequest.value.sequence + 1 }
+  error.value = ''
+}
+
+setUnauthorizedHandler(() => {
+  if (user.value) clearLocalSession()
+})
+
 const applications = computed(() => data.value.applications || [])
 const events = computed(() => data.value.events || [])
 
-function refresh(throwOnError = false, reportError = true, showLocalLoading = true) {
-  if (refreshPromise) return refreshPromise
+function refresh(throwOnError = false, reportError = true, showLocalLoading = true, force = false) {
+  if (!force && refreshPromise) return refreshPromise
   if (showLocalLoading) loading.value = true
   const generation = sessionGeneration
+  const requestId = ++refreshRequestId
   let request!: Promise<void>
   request = (async () => {
     try {
       const result = await api<{ user: User; exists: boolean; data: BusinessData | null; readOnly: boolean }>('/api/poc/data')
-      if (generation !== sessionGeneration) return
+      if (generation !== sessionGeneration || requestId !== refreshRequestId) return
       user.value = result.user
       data.value = result.data || { applications: [], events: [] }
       readOnly.value = result.readOnly
       error.value = ''
     } catch (cause) {
-      if (generation !== sessionGeneration) return
+      if (generation !== sessionGeneration || requestId !== refreshRequestId) return
       if (cause instanceof ApiError && cause.status === 401) {
         user.value = null
         data.value = { applications: [], events: [] }
@@ -144,14 +161,11 @@ function requestApplicationDetail(applicationId: string) {
 }
 
 async function logout() {
-  await api('/api/poc/auth/logout', { method: 'POST' })
-  clearApiCache()
-  resetSessionRequests()
-  user.value = null
-  data.value = { applications: [], events: [] }
-  mailInbox.value = { accounts: [], messages: [], pendingCount: 0 }
-  applicationDetailRequest.value = { applicationId: '', sequence: applicationDetailRequest.value.sequence + 1 }
-  error.value = ''
+  try {
+    await api('/api/poc/auth/logout', { method: 'POST' })
+  } finally {
+    clearLocalSession()
+  }
 }
 
 export function useJobTrackerStore() {

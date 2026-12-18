@@ -10,6 +10,7 @@ import org.springframework.stereotype.Component;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.sql.DriverManager;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.Comparator;
@@ -18,7 +19,7 @@ import java.util.Properties;
 @Component
 public class SqliteBackupService {
     private static final Logger LOGGER = LoggerFactory.getLogger(SqliteBackupService.class);
-    private static final DateTimeFormatter FILE_TIME = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss");
+    private static final DateTimeFormatter FILE_TIME = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss-SSS");
     private final Environment environment;
 
     public SqliteBackupService(Environment environment) {
@@ -44,8 +45,8 @@ public class SqliteBackupService {
         Files.createDirectories(backupDirectory);
         Path backup = backupDirectory.resolve("jobtracker-" + LocalDateTime.now().format(FILE_TIME) + ".db");
         Properties properties = new Properties();
-        properties.setProperty("ApplicationName", "job-tracker-sqlite-backup");
-        try (var connection = PooledConnections.open(database, properties);
+        properties.setProperty("busy_timeout", "15000");
+        try (var connection = DriverManager.getConnection(database.jdbcUrl(), properties);
              var statement = connection.createStatement()) {
             statement.execute("PRAGMA wal_checkpoint(PASSIVE)");
             statement.execute("VACUUM INTO '" + backup.toString().replace("'", "''") + "'");
@@ -75,7 +76,7 @@ public class SqliteBackupService {
     private void prune(Path directory, int retention) throws Exception {
         try (var files = Files.list(directory)) {
             var backups = files
-                .filter(path -> path.getFileName().toString().matches("jobtracker-\\d{8}-\\d{6}\\.db"))
+                .filter(path -> path.getFileName().toString().matches("jobtracker-\\d{8}-\\d{6}(?:-\\d{3})?\\.db"))
                 .sorted(Comparator.comparing((Path path) -> path.getFileName().toString()).reversed())
                 .toList();
             for (int index = retention; index < backups.size(); index++) Files.deleteIfExists(backups.get(index));

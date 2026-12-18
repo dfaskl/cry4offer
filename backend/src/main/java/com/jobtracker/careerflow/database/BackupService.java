@@ -160,7 +160,22 @@ public class BackupService {
     }
 
     public ImportResult clearDocument(String email) throws Exception {
-        return importDocument(email, "{\"applications\":[],\"events\":[]}", "poc-clear-data");
+        String cleared = "{\"applications\":[],\"events\":[]}";
+        try (Connection connection = openConnection()) {
+            UserDocument current = currentUserDocument(connection, email, false);
+            var mapper = new tools.jackson.databind.ObjectMapper();
+            var parsed = mapper.readTree(current.json() == null ? "{}" : current.json());
+            var emptyDoc = mapper.createObjectNode();
+            emptyDoc.putArray("applications");
+            emptyDoc.putArray("events");
+            if (parsed.has("settings") && parsed.get("settings").isObject()) {
+                emptyDoc.set("settings", parsed.get("settings"));
+            }
+            cleared = mapper.writeValueAsString(emptyDoc);
+        } catch (Exception ignored) {
+            // Fall back to empty document when current JSON cannot be parsed.
+        }
+        return importDocument(email, cleared, "poc-clear-data");
     }
 
     private UserDocument currentUserDocument(Connection connection, String email, boolean lock) throws Exception {
@@ -169,7 +184,7 @@ public class BackupService {
         try (PreparedStatement statement = connection.prepareStatement(sql)) {
             statement.setString(1, normalizeEmail(email));
             try (ResultSet result = statement.executeQuery()) {
-                if (!result.next()) throw new SandboxDataNotFoundException("测试库中没有当前账号的数据副本");
+                if (!result.next()) throw new SandboxDataNotFoundException("未找到当前账号的业务数据");
                 return new UserDocument(result.getLong(1), result.getString(2), instant(result, "updated_at"));
             }
         }

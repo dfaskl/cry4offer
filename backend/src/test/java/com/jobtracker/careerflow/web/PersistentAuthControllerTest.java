@@ -55,6 +55,34 @@ class PersistentAuthControllerTest {
         verify(persistent).revoke("database-token");
     }
 
+    @Test
+    void rejectsStatelessSignedCookieWhenPersistentSessionsAreEnabledAndEnforcesOriginSchemePort() throws Exception {
+        LegacyReadService legacy = mock(LegacyReadService.class);
+        LegacyUser user = new LegacyUser(7, "person@example.com", SALT, HASH, false);
+        when(legacy.isConfigured()).thenReturn(true);
+        when(legacy.findUserById(7)).thenReturn(Optional.of(user));
+        PersistentSessionStore persistent = mock(PersistentSessionStore.class);
+        when(persistent.isEnabled()).thenReturn(true);
+        when(persistent.verifyEmail(org.mockito.ArgumentMatchers.anyString())).thenReturn(Optional.empty());
+        SessionManager signed = new SessionManager(new MockEnvironment().withProperty("POC_SESSION_SECRET", "0123456789abcdef0123456789abcdef"));
+        String statelessToken = signed.issue(7);
+        AuthController controller = new AuthController(legacy, new LegacyPasswordVerifier(), signed, persistent);
+
+        assertThat(controller.session(statelessToken).getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+
+        MockHttpServletRequest badScheme = new MockHttpServletRequest();
+        badScheme.setScheme("https");
+        badScheme.addHeader("Host", "demo.example.com");
+        badScheme.addHeader("Origin", "http://demo.example.com");
+        assertThat(RequestOriginPolicy.isSameOrigin(badScheme)).isFalse();
+
+        MockHttpServletRequest badPort = new MockHttpServletRequest();
+        badPort.setScheme("https");
+        badPort.addHeader("Host", "demo.example.com:443");
+        badPort.addHeader("Origin", "https://demo.example.com:8443");
+        assertThat(RequestOriginPolicy.isSameOrigin(badPort)).isFalse();
+    }
+
     private MockHttpServletRequest secureRequest() {
         MockHttpServletRequest request = new MockHttpServletRequest();
         request.setScheme("https");

@@ -186,31 +186,34 @@
   padding: 2px 2px 16px;
 }
 
-/* Application cards: 4-6% subtle semantic tint + 3px left accent, ZERO gradients, ZERO 3D tilt */
+/* Application cards: airy lift + soft semantic tint + smooth hover */
 #app .product-shell[data-page="applications"] .application {
   --stage-tint: var(--stage-applied);
   position: relative;
   display: block;
-  padding: 16px 18px;
-  border: 1px solid color-mix(in srgb, var(--stage-tint) 22%, var(--color-border));
-  border-left: 3px solid var(--stage-tint);
+  padding: 16px 20px;
+  border: 1px solid color-mix(in srgb, var(--stage-tint) 16%, var(--color-border));
+  border-left: 3.5px solid var(--stage-tint);
   border-radius: var(--radius-lg);
   color: var(--color-foreground);
-  background: color-mix(in srgb, var(--stage-tint) 5%, var(--color-card));
+  background: color-mix(in srgb, var(--stage-tint) 3.5%, var(--color-card));
+  box-shadow: var(--shadow-sm), var(--card-inset-highlight, 0 0 0 transparent);
   cursor: pointer;
-  transition: border-color var(--duration-fast) ease-out, background-color var(--duration-fast) ease-out;
+  transition: transform 160ms var(--ease-out), border-color var(--duration-fast) ease-out, background-color var(--duration-fast) ease-out, box-shadow 160ms ease-out;
   content-visibility: auto;
   contain-intrinsic-block-size: auto 128px;
 }
 
 :root[data-theme="dark"] #app .product-shell[data-page="applications"] .application {
-  background: color-mix(in srgb, var(--stage-tint) 7%, var(--color-card));
+  background: color-mix(in srgb, var(--stage-tint) 6%, var(--color-card));
 }
 
 #app .product-shell[data-page="applications"] .application:hover {
-  border-color: color-mix(in srgb, var(--stage-tint) 42%, var(--color-border-strong));
+  transform: translateY(-1px);
+  border-color: color-mix(in srgb, var(--stage-tint) 38%, var(--color-border-strong));
   border-left-color: var(--stage-tint);
-  background: color-mix(in srgb, var(--stage-tint) 8%, var(--color-card));
+  background: color-mix(in srgb, var(--stage-tint) 6.5%, var(--color-card));
+  box-shadow: var(--shadow-panel);
 }
 
 #app .product-shell[data-page="applications"] .application.tone-pending { --stage-tint: var(--stage-pending); }

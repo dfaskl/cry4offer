@@ -145,6 +145,35 @@ class AiServiceTest {
         assertThat(offer.suggestedStage()).isEqualTo("Offer");
         assertThat(offer.suggestedStatus()).isEqualTo("已通过");
     }
+
+    @Test
+    void aiInterviewNormalizationDoesNotOverrideRejectionsOrSubsequentHumanInterviews() throws Exception {
+        ApplicationService sandbox = mock(ApplicationService.class);
+        AiService service = service(new MockEnvironment(), sandbox);
+        ObjectMapper mapper = new ObjectMapper();
+
+        var aiInvite = service.recognition(
+            mapper.readTree("{\"noticeType\":\"面试\",\"scheduleTitle\":\"AI面试\",\"suggestedStage\":\"面试\",\"suggestedStatus\":\"等待结果\"}"),
+            "您好，诚邀您参加我司 AI 面试，请在 48 小时内完成。"
+        );
+        assertThat(aiInvite.noticeType()).isEqualTo("测评");
+        assertThat(aiInvite.suggestedStage()).isEqualTo("测评");
+
+        var rejection = service.recognition(
+            mapper.readTree("{\"noticeType\":\"未通过\",\"scheduleTitle\":\"未通过\",\"suggestedStage\":\"已结束\",\"suggestedStatus\":\"未通过\"}"),
+            "感谢您参加我司的 AI 面试，很遗憾本次未能通过筛选。"
+        );
+        assertThat(rejection.noticeType()).isEqualTo("未通过");
+        assertThat(rejection.suggestedStage()).isEqualTo("已结束");
+        assertThat(rejection.suggestedStatus()).isEqualTo("未通过");
+
+        var humanInterview = service.recognition(
+            mapper.readTree("{\"noticeType\":\"面试\",\"scheduleTitle\":\"技术一面\",\"suggestedStage\":\"面试\",\"suggestedStatus\":\"等待结果\"}"),
+            "恭喜您通过 AI 面试，现邀请您参加技术一面。"
+        );
+        assertThat(humanInterview.noticeType()).isEqualTo("面试");
+        assertThat(humanInterview.suggestedStage()).isEqualTo("面试");
+    }
     @Test
     void buildsJsonModeRequestWithExampleAndRetryFeedback() {
         ApplicationService sandbox = mock(ApplicationService.class);

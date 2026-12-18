@@ -20,6 +20,7 @@ import {
   isActiveOfferApplication,
   normalizeWeights,
   type OfferDecisionStatus,
+  type OfferMetrics,
   type OfferRecord,
   type OfferWeights,
   type OfferWorkbenchState,
@@ -34,6 +35,7 @@ const message = ref('')
 const showWeights = ref(false)
 const editorOpen = ref(false)
 const editingId = ref('')
+const modalError = ref('')
 const aiPanelOpen = ref(true)
 const offerSourceText = ref('')
 const selectedMailId = ref('')
@@ -106,8 +108,24 @@ const weightPresets: { label: string; weights: OfferWeights }[] = [
 
 const normalizedWeights = computed(() => normalizeWeights(weights))
 
+const DISMISSED_REMINDERS_KEY = 'careerflow:offer-reminder:dismissed'
+function readDismissedReminders(): string[] {
+  try {
+    const raw = JSON.parse(localStorage.getItem(DISMISSED_REMINDERS_KEY) || '[]')
+    return Array.isArray(raw) ? raw.map(String) : []
+  } catch { return [] }
+}
+const dismissedReminderIds = ref<string[]>(readDismissedReminders())
+function dismissReminder(appId: string) {
+  if (!dismissedReminderIds.value.includes(appId)) {
+    dismissedReminderIds.value = [...dismissedReminderIds.value, appId]
+    try { localStorage.setItem(DISMISSED_REMINDERS_KEY, JSON.stringify(dismissedReminderIds.value)) } catch { /* ignore */ }
+  }
+}
+
 const unlinkedOfferApplications = computed(() =>
   findUnlinkedOfferApplications(store.applications.value, offers.value)
+    .filter(app => !dismissedReminderIds.value.includes(app.id))
 )
 
 const applicationSelectOptions = computed(() => [
@@ -122,12 +140,15 @@ const applicationSelectOptions = computed(() => [
 
 const selectedOffers = computed(() => {
   const idSet = new Set(selectedIds.value)
-  const picked = offers.value.filter(item => idSet.has(item.id))
-  return picked.length ? picked : offers.value.slice(0, 4)
+  return offers.value.filter(item => idSet.has(item.id))
 })
 
 const allMetrics = computed(() => evaluateOffers(offers.value, weights))
 const comparedMetrics = computed(() => evaluateOffers(selectedOffers.value, weights))
+
+function displayScore(offerId: string) {
+  return (comparedMetrics.value.get(offerId) ?? allMetrics.value.get(offerId))?.weightedScore || 0
+}
 
 const draftMetrics = computed(() => calculateBaseMetrics(draft))
 
@@ -147,17 +168,28 @@ const bestAfterTax = computed(() => {
   if (selectedOffers.value.length < 2) return 0
   return Math.max(...selectedOffers.value.map(item => comparedMetrics.value.get(item.id)?.estimatedAfterTaxAnnual || 0))
 })
+const bestTotalNet = computed(() => {
+  if (selectedOffers.value.length < 2) return 0
+  return Math.max(...selectedOffers.value.map(item => comparedMetrics.value.get(item.id)?.estimatedTotalNetAnnual || 0))
+})
+const bestHourlyNet = computed(() => {
+  if (selectedOffers.value.length < 2) return 0
+  const values = selectedOffers.value.map(item => comparedMetrics.value.get(item.id)?.estimatedHourlyNet || 0)
+  return Math.max(...values)
+})
 const bestWeightedScore = computed(() => {
   if (selectedOffers.value.length < 2) return 0
   return Math.max(...selectedOffers.value.map(item => comparedMetrics.value.get(item.id)?.weightedScore || 0))
 })
 
-function applyState(state: OfferWorkbenchState) {
+function applyState(state: OfferWorkbenchState, preserveEmptySelection = false) {
   Object.assign(weights, DEFAULT_OFFER_WEIGHTS, state.weights || {})
   offers.value = (state.offers || []).map(item => createEmptyOffer(item))
   const validIds = new Set(offers.value.map(item => item.id))
   const nextSelected = (state.selectedIds || []).filter(id => validIds.has(id)).slice(0, 4)
-  selectedIds.value = nextSelected.length ? nextSelected : offers.value.slice(0, 4).map(item => item.id)
+  selectedIds.value = (nextSelected.length || preserveEmptySelection)
+    ? nextSelected
+    : offers.value.slice(0, 4).map(item => item.id)
   const settings = (store.data.value.settings && typeof store.data.value.settings === 'object')
     ? store.data.value.settings
     : (store.data.value.settings = {})
@@ -181,9 +213,10 @@ async function loadState() {
   }
 }
 
-async function persist(successText = '') {
+async function persist(successText = '', inModal = false) {
   saving.value = true
   error.value = ''
+  if (inModal) modalError.value = ''
   message.value = ''
   try {
     const saved = await api<OfferWorkbenchState>('/api/poc/offer-workbench', {
@@ -194,11 +227,13 @@ async function persist(successText = '') {
         selectedIds: selectedIds.value,
       }),
     })
-    applyState(saved)
+    applyState(saved, true)
     if (successText) message.value = successText
     return true
   } catch (cause) {
-    error.value = cause instanceof Error ? cause.message : '保存 Offer 数据失败'
+    const msg = cause instanceof Error ? cause.message : '保存 Offer 数据失败'
+    if (inModal) modalError.value = msg
+    else error.value = msg
     return false
   } finally {
     saving.value = false
@@ -299,6 +334,7 @@ function openCreate(seed?: Partial<OfferRecord>) {
   resetAiPanel(true)
   if (!store.mailInbox.value.messages.length) void store.refreshMailInbox()
   error.value = ''
+  modalError.value = ''
   editorOpen.value = true
 }
 
@@ -318,6 +354,7 @@ function openEdit(offer: OfferRecord) {
   resetAiPanel(false)
   if (!store.mailInbox.value.messages.length) void store.refreshMailInbox()
   error.value = ''
+  modalError.value = ''
   editorOpen.value = true
 }
 
@@ -333,9 +370,10 @@ function onSelectApplication(applicationId: string) {
 
 async function saveDraft() {
   if (!draft.company.trim()) {
-    error.value = '请填写公司名称'
+    modalError.value = '请填写公司名称'
     return
   }
+  modalError.value = ''
   const snapshot: OfferRecord = createEmptyOffer({
     ...draft,
     company: draft.company.trim(),
@@ -359,13 +397,27 @@ async function saveDraft() {
     }
   }
 
-  const ok = await persist(editingId.value ? 'Offer 方案已更新' : '已新增 Offer 方案')
+  const ok = await persist(editingId.value ? 'Offer 方案已更新' : '已新增 Offer 方案', true)
   if (ok) {
     editorOpen.value = false
   } else {
     offers.value = previousOffers
     selectedIds.value = previousSelected
   }
+}
+
+async function selectTopOffers() {
+  selectedIds.value = offers.value.slice(0, 4).map(item => item.id)
+  await persist()
+}
+
+function cloneOffer(offer: OfferRecord) {
+  openCreate({
+    ...offer,
+    id: undefined,
+    company: `${offer.company}（备选）`,
+    scores: { ...offer.scores },
+  })
 }
 
 async function removeOffer(offer: OfferRecord) {
@@ -386,12 +438,13 @@ async function removeOffer(offer: OfferRecord) {
   }
 }
 
-async function toggleSelectOffer(id: string) {
+async function toggleSelectOffer(id: string, event?: Event) {
   const exists = selectedIds.value.includes(id)
   if (exists) {
     selectedIds.value = selectedIds.value.filter(item => item !== id)
   } else {
     if (selectedIds.value.length >= 4) {
+      if (event?.target instanceof HTMLInputElement) event.target.checked = false
       error.value = '最多同时勾选 4 个 Offer 进行并排对比'
       return
     }
@@ -519,16 +572,25 @@ onActivated(() => {
         <p class="candidate-hint">以下投递已进入 Offer 阶段但尚未录入薪资方案，点击即可带入信息并录入对比：</p>
       </div>
       <div class="candidate-actions">
-        <button
-          v-for="app in unlinkedOfferApplications"
-          :key="app.id"
-          type="button"
-          class="primary-action candidate-chip"
-          @click="openFromApplication(app)"
-        >
-          <AppIcon name="plus" :size="13" />
-          <span>录入 {{ app.company }}{{ app.position ? ` · ${app.position}` : '' }}</span>
-        </button>
+        <div v-for="app in unlinkedOfferApplications" :key="app.id" class="candidate-chip-group">
+          <button
+            type="button"
+            class="primary-action candidate-chip"
+            @click="openFromApplication(app)"
+          >
+            <AppIcon name="plus" :size="13" />
+            <span>录入 {{ app.company }}{{ app.position ? ` · ${app.position}` : '' }}</span>
+          </button>
+          <button
+            type="button"
+            class="secondary candidate-dismiss-btn"
+            :aria-label="`忽略 ${app.company} Offer 提醒`"
+            title="忽略此提醒"
+            @click="dismissReminder(app.id)"
+          >
+            忽略
+          </button>
+        </div>
       </div>
     </section>
 
@@ -566,7 +628,7 @@ onActivated(() => {
                   type="checkbox"
                   :checked="selectedIds.includes(offer.id)"
                   :disabled="saving"
-                  @change="toggleSelectOffer(offer.id)"
+                  @change="toggleSelectOffer(offer.id, $event)"
                 />
                 <span class="offer-identity">
                   <strong>{{ offer.company }}</strong>
@@ -582,7 +644,7 @@ onActivated(() => {
                 <span>年均总包</span>
               </div>
               <div class="score-badge">
-                <b>{{ (allMetrics.get(offer.id)?.weightedScore || 0).toFixed(1) }}</b>
+                <b>{{ displayScore(offer.id).toFixed(1) }}</b>
                 <small>综合分</small>
               </div>
             </div>
@@ -604,6 +666,10 @@ onActivated(() => {
               <button type="button" class="secondary tiny-action" @click="openEdit(offer)">
                 <AppIcon name="edit" :size="13" />
                 <span>编辑方案</span>
+              </button>
+              <button type="button" class="secondary tiny-action" title="复制该方案用于谈薪对比" @click="cloneOffer(offer)">
+                <AppIcon name="copy" :size="13" />
+                <span>克隆</span>
               </button>
               <button type="button" class="danger-outline icon-button compact-icon" :aria-label="`删除 ${offer.company} Offer`" title="删除" @click="removeOffer(offer)">
                 <AppIcon name="trash" :size="14" />
@@ -708,7 +774,7 @@ onActivated(() => {
                 </td>
               </tr>
               <tr>
-                <th>税后估算（年）</th>
+                <th>税后现金估算（年）</th>
                 <td
                   v-for="offer in selectedOffers"
                   :key="offer.id"
@@ -717,6 +783,37 @@ onActivated(() => {
                 >
                   {{ formatWan(comparedMetrics.get(offer.id)?.estimatedAfterTaxAnnual || 0) }}
                   <small class="sub-muted">（五险一金 {{ offer.insuranceRate }}%）</small>
+                </td>
+              </tr>
+              <tr>
+                <th>税后 + 双边公积金（估算）</th>
+                <td
+                  v-for="offer in selectedOffers"
+                  :key="offer.id"
+                  class="num-cell strong-num"
+                  :class="{ 'is-best': bestTotalNet > 0 && comparedMetrics.get(offer.id)?.estimatedTotalNetAnnual === bestTotalNet }"
+                >
+                  {{ formatWan(comparedMetrics.get(offer.id)?.estimatedTotalNetAnnual || 0) }}
+                  <small v-if="comparedMetrics.get(offer.id)?.housingFundDoubleAnnual" class="metric-sub">
+                    含双边公积金约 {{ formatWan(comparedMetrics.get(offer.id)!.housingFundDoubleAnnual) }}
+                  </small>
+                </td>
+              </tr>
+              <tr>
+                <th>折算时薪（估算）</th>
+                <td
+                  v-for="offer in selectedOffers"
+                  :key="offer.id"
+                  class="num-cell"
+                  :class="{ 'is-best': bestHourlyNet > 0 && comparedMetrics.get(offer.id)?.estimatedHourlyNet === bestHourlyNet }"
+                >
+                  {{ comparedMetrics.get(offer.id)?.estimatedHourlyNet ? `${comparedMetrics.get(offer.id)!.estimatedHourlyNet} 元/时` : '—（填写工作制可算）' }}
+                </td>
+              </tr>
+              <tr>
+                <th>试用期打折影响（按6个月）</th>
+                <td v-for="offer in selectedOffers" :key="offer.id" class="num-cell">
+                  {{ offer.probationRate < 100 ? `少拿约 ${formatRmb(comparedMetrics.get(offer.id)?.probationLossEstimate || 0)}（${offer.probationRate}%）` : '不打折（100%）' }}
                 </td>
               </tr>
 
@@ -824,6 +921,15 @@ onActivated(() => {
             </tbody>
           </table>
         </div>
+      </section>
+      <section v-else class="panel empty-selection-panel">
+        <div class="empty-selection-copy">
+          <strong>当前未勾选任何对比方案</strong>
+          <p>请在上方勾选 1–4 个 Offer 方案，即可生成并排对比矩阵与综合评分。</p>
+        </div>
+        <button type="button" class="secondary action-btn" :disabled="saving" @click="selectTopOffers">
+          勾选前 {{ Math.min(4, offers.length) }} 个方案
+        </button>
       </section>
     </template>
 
@@ -1010,6 +1116,7 @@ onActivated(() => {
             </fieldset>
           </div>
 
+          <p v-if="modalError" class="danger modal-inline-error" data-inline-feedback role="alert">{{ modalError }}</p>
           <footer class="editor-actions">
             <button type="button" class="secondary" :disabled="saving" @click="editorOpen = false">取消</button>
             <button type="submit" class="primary-action" :disabled="saving">{{ saving ? '保存中…' : '保存 Offer 方案' }}</button>
@@ -1787,6 +1894,67 @@ onActivated(() => {
   color: var(--color-destructive);
   border: 1px solid color-mix(in srgb, var(--color-destructive) 30%, var(--color-border));
   background: color-mix(in srgb, var(--color-destructive) 8%, var(--color-card));
+}
+
+.empty-selection-panel {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.candidate-chip-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.candidate-dismiss-btn {
+  height: 30px;
+  min-height: 30px;
+  padding: 0 8px;
+  font-size: 12px;
+}
+.metric-sub {
+  display: block;
+  margin-top: 2px;
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--color-muted-foreground);
+}
+.matrix-scroll {
+  max-height: 68vh;
+  overflow: auto;
+}
+.compare-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  background: var(--color-card);
+}
+.compare-table tbody th,
+.compare-table thead .dim-col {
+  position: sticky;
+  left: 0;
+  z-index: 2;
+  background: var(--color-card);
+}
+.compare-table thead .dim-col {
+  z-index: 4;
+}
+.empty-selection-copy {
+  display: grid;
+  gap: 4px;
+}
+.empty-selection-copy p {
+  margin: 0;
+  font-size: 13px;
+  color: var(--color-muted-foreground);
+}
+.modal-inline-error {
+  margin: 0;
+  padding: 8px 12px;
+  border-radius: var(--radius-md);
+  font-size: 13px;
 }
 
 @media (max-width: 920px) {

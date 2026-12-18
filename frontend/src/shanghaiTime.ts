@@ -28,6 +28,23 @@ export function shanghaiDateKey(value: string | number | Date = new Date()) {
   return `${part('year')}-${part('month')}-${part('day')}`
 }
 
+export function shanghaiNowText(value: string | number | Date = new Date()) {
+  const date = value instanceof Date ? value : new Date(value)
+  if (Number.isNaN(date.getTime())) return ''
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: SHANGHAI_TIME_ZONE,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+    hourCycle: 'h23'
+  }).formatToParts(date)
+  const part = (type: Intl.DateTimeFormatPartTypes) => parts.find(item => item.type === type)?.value || ''
+  return `${part('year')}-${part('month')}-${part('day')} ${part('hour')}:${part('minute')}`
+}
+
 // Schedules are stored as timezone-free Asia/Shanghai wall time. Preserve those
 // components instead of treating them as UTC and applying an extra conversion.
 export function formatShanghaiScheduleDateTime(value: string, fallback = '') {

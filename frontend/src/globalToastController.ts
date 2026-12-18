@@ -1,9 +1,9 @@
-export const TOAST_SELECTOR = 'p.success, p.danger, .feedback'
+export const TOAST_SELECTOR = 'p.success:not([data-inline-feedback]), p.danger:not([data-inline-feedback]), .feedback:not([data-inline-feedback])'
 
 export const TOAST_DURATION_MS = {
   normal: 2200,
   error: 3800,
-  action: 4500,
+  action: 9000,
 } as const
 
 export function isErrorToastElement(element: HTMLElement): boolean {
@@ -33,8 +33,10 @@ function supportsPopover(element: HTMLElement): element is HTMLElement & {
 
 export function createGlobalToastController(root: ParentNode = document.body) {
   const timers = new WeakMap<HTMLElement, ReturnType<typeof setTimeout>>()
+  const deadlines = new WeakMap<HTMLElement, number>()
+  const remainingMs = new WeakMap<HTMLElement, number>()
   const shownSignatures = new WeakMap<HTMLElement, string>()
-  const boundClick = new WeakSet<HTMLElement>()
+  const boundEvents = new WeakSet<HTMLElement>()
   let observer: MutationObserver | null = null
 
   function openPopover(element: HTMLElement) {
@@ -61,24 +63,58 @@ export function createGlobalToastController(root: ParentNode = document.body) {
     element.style.setProperty('display', 'none', 'important')
   }
 
-  function dismissToast(element: HTMLElement) {
+  function clearTimer(element: HTMLElement) {
     const previous = timers.get(element)
     if (previous) {
       clearTimeout(previous)
       timers.delete(element)
     }
+  }
+
+  function scheduleDismiss(element: HTMLElement, delay: number) {
+    clearTimer(element)
+    deadlines.set(element, Date.now() + delay)
+    remainingMs.delete(element)
+    timers.set(element, setTimeout(() => {
+      dismissToast(element)
+    }, delay))
+  }
+
+  function pauseDismiss(element: HTMLElement) {
+    if (element.dataset.globalToast !== 'open') return
+    const deadline = deadlines.get(element)
+    if (deadline === undefined) return
+    clearTimer(element)
+    remainingMs.set(element, Math.max(1200, deadline - Date.now()))
+  }
+
+  function resumeDismiss(element: HTMLElement) {
+    if (element.dataset.globalToast !== 'open') return
+    const remaining = remainingMs.get(element)
+    if (remaining === undefined) return
+    scheduleDismiss(element, remaining)
+  }
+
+  function dismissToast(element: HTMLElement) {
+    clearTimer(element)
+    deadlines.delete(element)
+    remainingMs.delete(element)
     element.dataset.globalToast = 'closed'
     closePopover(element)
   }
 
-  function bindClickDismiss(element: HTMLElement) {
-    if (boundClick.has(element)) return
-    boundClick.add(element)
+  function bindInteraction(element: HTMLElement) {
+    if (boundEvents.has(element)) return
+    boundEvents.add(element)
     element.addEventListener('click', event => {
       const target = typeof Element !== 'undefined' && event.target instanceof Element ? event.target : null
       if (target?.closest('button, a')) return
       dismissToast(element)
     })
+    element.addEventListener('mouseenter', () => pauseDismiss(element))
+    element.addEventListener('mouseleave', () => resumeDismiss(element))
+    element.addEventListener('focusin', () => pauseDismiss(element))
+    element.addEventListener('focusout', () => resumeDismiss(element))
   }
 
   function processToast(element: HTMLElement) {
@@ -97,21 +133,17 @@ export function createGlobalToastController(root: ParentNode = document.body) {
     }
 
     shownSignatures.set(element, signature)
-    const previous = timers.get(element)
-    if (previous) clearTimeout(previous)
+    clearTimer(element)
 
     const destructive = isErrorToastElement(element)
     element.dataset.globalToast = 'open'
     element.dataset.globalToastTone = destructive ? 'danger' : 'success'
     element.setAttribute('role', destructive ? 'alert' : 'status')
     element.setAttribute('aria-live', destructive ? 'assertive' : 'polite')
-    bindClickDismiss(element)
+    bindInteraction(element)
     openPopover(element)
 
-    const duration = toastDurationFor(element)
-    timers.set(element, setTimeout(() => {
-      dismissToast(element)
-    }, duration))
+    scheduleDismiss(element, toastDurationFor(element))
   }
 
   function inspectNode(node: Node) {

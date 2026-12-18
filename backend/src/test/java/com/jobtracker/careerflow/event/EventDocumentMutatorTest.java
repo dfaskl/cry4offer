@@ -73,6 +73,21 @@ class EventDocumentMutatorTest {
     }
 
     @Test
+    void doesNotTeleportCompletedRangeOutsideOriginalWindow() throws Exception {
+        Clock lateClock = Clock.fixed(Instant.parse("2026-09-20T08:00:00Z"), ZoneOffset.UTC);
+        EventDocumentMutator lateMutator = new EventDocumentMutator(mapper, lateClock);
+        var created = lateMutator.create(
+            "{\"applications\":[{\"id\":\"job-1\",\"company\":\"甲公司\",\"position\":\"后端\"}],\"events\":[]}",
+            new EventDocumentMutator.EventInput("job-1", "测评", "在线测评", "2026-09-01 09:00", "2026-09-05 18:00", "", "", "")
+        );
+        var completed = lateMutator.resolve(
+            created.documentJson(), created.event().id(), EventDocumentMutator.Resolution.COMPLETE, created.event().updatedAt()
+        );
+        assertThat(completed.event().startsAt()).isEqualTo("2026-09-05 18:00");
+        assertThat(completed.event().endsAt()).isEmpty();
+    }
+
+    @Test
     void recordsTheActualCompletionTimeForPointEvents() throws Exception {
         var created = mutator.create(document(), input("面试", "电话面试", "2026-09-05 09:00", ""));
         var completed = mutator.resolve(

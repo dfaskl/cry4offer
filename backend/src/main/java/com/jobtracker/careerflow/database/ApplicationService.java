@@ -90,7 +90,7 @@ public class ApplicationService {
              )) {
             statement.setString(1, normalizeEmail(email));
             try (ResultSet result = statement.executeQuery()) {
-                if (!result.next()) throw new SandboxDataNotFoundException("测试库中没有当前账号的数据副本");
+                if (!result.next()) throw new SandboxDataNotFoundException("未找到当前账号的业务数据");
                 return mapApplications(result.getString(1));
             }
         }
@@ -146,7 +146,7 @@ public class ApplicationService {
         try (PreparedStatement statement = connection.prepareStatement(sql)) {
             statement.setString(1, normalizeEmail(email));
             try (ResultSet result = statement.executeQuery()) {
-                if (!result.next()) throw new SandboxDataNotFoundException("测试库中没有当前账号的数据副本");
+                if (!result.next()) throw new SandboxDataNotFoundException("未找到当前账号的业务数据");
                 return new UserDocument(result.getLong(1), result.getString(2));
             }
         }

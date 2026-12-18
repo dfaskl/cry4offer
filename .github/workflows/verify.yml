@@ -1,0 +1,36 @@
+name: Verify
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22.22.0
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+      - name: Run frontend typecheck, tests, and build
+        working-directory: frontend
+        run: npm ci && npm run build
+      - name: Run backend tests
+        run: mvn -B -f backend/pom.xml -Dfrontend.skip=true test
+      - name: Run backup script unit tests
+        run: python3 -m unittest discover -s scripts -p "test_*.py" -v

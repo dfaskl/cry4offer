@@ -49,6 +49,47 @@ function distribution(items: DistributionItem[], colors: string[]) {
 const stageDistribution = computed(() => distribution(byStage.value, stageColors))
 const channelDistribution = computed(() => distribution(byChannel.value, channelColors))
 
+const funnelStages = computed(() => {
+  const apps = store.applications.value
+  const totalCount = apps.length
+  const assessmentOrTest = apps.filter(item => {
+    if (['测评', '笔试', '面试', 'Offer'].includes(String(item.stage || '')) || item.status === '已通过') return true
+    return (eventsByApplication.value.get(item.id) || []).some(e => !e.abandoned && (e.type === '测评' || e.type === '笔试' || isFormalInterview(e) || e.type === 'Offer'))
+  }).length
+  const interviewCount = interviews.value
+  const offerCount = offers.value
+  const raw = [
+    { label: '已投递', count: totalCount, color: 'var(--stage-applied)' },
+    { label: '测评 / 笔试', count: assessmentOrTest, color: 'var(--stage-test)' },
+    { label: '进入面试', count: interviewCount, color: 'var(--stage-interview)' },
+    { label: '获得 Offer', count: offerCount, color: 'var(--stage-offer)' },
+  ]
+  return raw.map((step, index) => {
+    const prev = index === 0 ? totalCount : raw[index - 1].count
+    const stepRate = prev > 0 ? Math.round((step.count / prev) * 100) : 0
+    const overallRate = totalCount > 0 ? Math.round((step.count / totalCount) * 100) : 0
+    return { ...step, stepRate, overallRate }
+  })
+})
+
+const channelEffectiveness = computed(() => {
+  const map = new Map<string, { channel: string; total: number; interviews: number; offers: number }>()
+  for (const app of store.applications.value) {
+    const channel = String(app.channel || '未填写')
+    const row = map.get(channel) || { channel, total: 0, interviews: 0, offers: 0 }
+    row.total += 1
+    if (hasInterviewProgress(app)) row.interviews += 1
+    if (app.stage === 'Offer' || app.status === '已通过') row.offers += 1
+    map.set(channel, row)
+  }
+  return [...map.values()]
+    .map(row => ({
+      ...row,
+      interviewRate: row.total ? Math.round((row.interviews / row.total) * 100) : 0,
+    }))
+    .sort((a, b) => b.total - a.total)
+})
+
 const trend = computed(() => {
   const months: { key: string; label: string; count: number }[] = []
   for (let offset = 11; offset >= 0; offset--) {
@@ -125,6 +166,7 @@ function compactEventDate(event: Record<string, unknown>) {
 
 function compactFlow(item: Record<string, unknown>) {
   const events = (eventsByApplication.value.get(String(item.id)) || [])
+    .filter(event => !event.abandoned)
     .slice()
     .sort((a, b) => eventDeadline(a).localeCompare(eventDeadline(b)))
   const applied = compactFlowVisual('已投递')
@@ -209,6 +251,39 @@ function grouped(field: string) {
           </div>
         </div>
       </section>
+
+      <div class="two-column">
+        <section class="card funnel-card" aria-labelledby="funnel-title">
+          <div class="section-head">
+            <h2 id="funnel-title">累计转化漏斗</h2>
+          </div>
+          <div class="funnel-list">
+            <div v-for="(step, idx) in funnelStages" :key="step.label" class="funnel-row">
+              <div class="funnel-meta">
+                <span>{{ step.label }}</span>
+                <strong>{{ step.count }} <small v-if="idx > 0">（较上步 {{ step.stepRate }}% · 总转化 {{ step.overallRate }}%）</small></strong>
+              </div>
+              <div class="funnel-track">
+                <div class="funnel-fill" :style="{ width: `${step.count ? Math.max(4, step.overallRate) : 0}%`, background: step.color }"></div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section class="card channel-rate-card" aria-labelledby="channel-rate-title">
+          <div class="section-head">
+            <h2 id="channel-rate-title">渠道进面率对比</h2>
+          </div>
+          <div v-if="channelEffectiveness.length" class="channel-rate-list">
+            <div v-for="row in channelEffectiveness" :key="row.channel" class="channel-rate-row">
+              <span class="cr-name">{{ row.channel }}</span>
+              <span class="cr-meta">投递 {{ row.total }} · 进面 {{ row.interviews }}<template v-if="row.offers"> · Offer {{ row.offers }}</template></span>
+              <strong class="cr-pct">{{ row.interviewRate }}%</strong>
+            </div>
+          </div>
+          <p v-else class="empty-hint">暂无渠道数据。</p>
+        </section>
+      </div>
 
       <div class="two-column">
         <section class="card distribution-card" aria-labelledby="stage-distribution-title">
@@ -343,15 +418,66 @@ function grouped(field: string) {
 <style scoped>
 .analytics-layout {
   display: grid;
-  grid-template-columns: minmax(0, 1.35fr) minmax(340px, 0.95fr);
+  grid-template-columns: minmax(0, 1.35fr) minmax(360px, 0.95fr);
   gap: 16px;
   align-items: start;
+  width: 100%;
 }
 
 .analytics-main {
   display: grid;
   gap: 16px;
   min-width: 0;
+}
+
+@media (min-width: 1181px) and (min-height: 640px) {
+  .analytics-layout {
+    height: 100%;
+    min-height: 0;
+    align-items: stretch;
+  }
+  .analytics-main {
+    height: 100%;
+    min-height: 0;
+    grid-template-rows: auto minmax(220px, 1fr) minmax(240px, 1.05fr);
+  }
+  .trend-panel {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+  .trend-panel .trend {
+    flex: 1 1 auto;
+    height: auto;
+    min-height: 150px;
+  }
+  .two-column {
+    min-height: 0;
+    align-items: stretch;
+  }
+  .distribution-card {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+  .distribution-content {
+    flex: 1 1 auto;
+    min-height: 0;
+    align-content: center;
+  }
+  .interview-panel {
+    height: 100%;
+    min-height: 0;
+    overflow: hidden;
+  }
+  .interview-list {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    align-content: start;
+    padding-right: 4px;
+  }
 }
 
 .metrics {
@@ -726,6 +852,83 @@ function grouped(field: string) {
 }
 
 .interview-empty {
+  margin: 0;
+  color: var(--color-muted-foreground);
+  font-size: 13px;
+}
+
+.funnel-list {
+  display: grid;
+  gap: 12px;
+}
+.funnel-row {
+  display: grid;
+  gap: 5px;
+}
+.funnel-meta {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+}
+.funnel-meta span {
+  color: var(--color-foreground);
+  font-weight: 550;
+}
+.funnel-meta strong {
+  color: var(--color-foreground);
+  font-variant-numeric: tabular-nums;
+}
+.funnel-meta small {
+  font-weight: 400;
+  font-size: 11.5px;
+  color: var(--color-muted-foreground);
+}
+.funnel-track {
+  height: 10px;
+  border-radius: 999px;
+  background: var(--color-muted);
+  overflow: hidden;
+}
+.funnel-fill {
+  height: 100%;
+  border-radius: 999px;
+  transition: width 0.25s ease;
+}
+.channel-rate-list {
+  display: grid;
+  gap: 8px;
+}
+.channel-rate-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-background);
+  font-size: 12.5px;
+}
+.cr-name {
+  font-weight: 600;
+  color: var(--color-foreground);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cr-meta {
+  color: var(--color-muted-foreground);
+  font-variant-numeric: tabular-nums;
+}
+.cr-pct {
+  min-width: 40px;
+  text-align: right;
+  color: var(--color-primary);
+  font-variant-numeric: tabular-nums;
+}
+.empty-hint {
   margin: 0;
   color: var(--color-muted-foreground);
   font-size: 13px;

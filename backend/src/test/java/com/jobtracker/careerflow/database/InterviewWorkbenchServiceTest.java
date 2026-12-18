@@ -91,13 +91,17 @@ class InterviewWorkbenchServiceTest {
             statement.executeUpdate();
         }
         AiService ai = mock(AiService.class);
+        when(ai.classifyInterviewReviewBatch(eq("no-resume@example.com"), any(), any(), any())).thenReturn(mapper.readTree("""
+            {"topics":[{"name":"Java 并发","kind":"knowledge","summary":"线程池核心参数","questions":[{"question":"解释线程池参数","eventId":"review"}]}]}
+            """));
+        when(ai.streamInterviewAnswerBatch(eq("no-resume@example.com"), any(), any(), any(), any())).thenReturn(mapper.readTree("""
+            {"questionAnswers":[{"question":"解释线程池参数","answer":"corePoolSize 与 maximumPoolSize 等 7 个参数。"}]}
+            """));
         InterviewWorkbenchService service = new InterviewWorkbenchService(environment, applications, mapper, ai);
 
-        assertThatThrownBy(() -> service.summarize("no-resume@example.com"))
-            .isInstanceOf(AiService.AiValidationException.class)
-            .hasMessageContaining("至少一段实习或项目经历");
-        verifyNoInteractions(ai);
-        assertThat(service.state("no-resume@example.com").has("summaryJob")).isFalse();
+        JsonNode result = service.summarize("no-resume@example.com");
+        assertThat(result.path("overallSummary").path("topics").isEmpty()).isFalse();
+        assertThat(result.path("overallSummary").path("topics").get(0).path("name").asText()).isEqualTo("Java 并发");
     }
 
     @Test

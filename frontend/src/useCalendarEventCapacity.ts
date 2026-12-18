@@ -61,19 +61,20 @@ export function useCalendarEventCapacity() {
     resizeFrame = window.requestAnimationFrame(measureCapacities)
   }
 
-  function capacityFor(date: string, entryCount: number) {
+  function laneLimitFor<T extends CalendarLaneEntry>(date: string, entries: T[]) {
     const cap = capacityByDate.value[date] ?? fallbackCapacity
-    if (entryCount <= cap.max) return cap.max
+    const maxLane = entries.reduce((max, entry) => Math.max(max, entry.lane), -1)
+    if (maxLane < cap.max) return cap.max
     return Math.min(cap.max, cap.withOverflow)
   }
 
   function visibleCalendarEntries<T extends CalendarLaneEntry>(date: string, entries: T[]) {
-    const capacity = capacityFor(date, entries.length)
-    return [...entries].sort((left, right) => left.lane - right.lane).slice(0, capacity)
+    const limit = laneLimitFor(date, entries)
+    return entries.filter(entry => entry.lane < limit).sort((left, right) => left.lane - right.lane)
   }
 
   function hiddenCalendarEntryCount<T extends CalendarLaneEntry>(date: string, entries: T[]) {
-    return Math.max(0, entries.length - capacityFor(date, entries.length))
+    return Math.max(0, entries.length - visibleCalendarEntries(date, entries).length)
   }
 
   watch(calendarGrid, (current, previous) => {

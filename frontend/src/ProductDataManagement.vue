@@ -189,9 +189,14 @@ function exportRawData() {
   error.value = ''
   if (!store.user.value) return
   exporting.value = 'raw'
-  exportRawBusinessData(store.data.value, store.user.value)
-  exporting.value = ''
-  message.value = `已导出 ${store.applications.value.length} 条投递、${store.events.value.length} 项日程`
+  try {
+    exportRawBusinessData(store.data.value, store.user.value)
+    message.value = `已导出 ${store.applications.value.length} 条投递、${store.events.value.length} 项日程`
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : '导出原始数据失败'
+  } finally {
+    exporting.value = ''
+  }
 }
 
 async function exportReadableData() {

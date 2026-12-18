@@ -88,7 +88,7 @@ class AuthControllerTest {
         LegacyUser current = new LegacyUser(7, "person@example.com", SALT, HASH, false, "person");
         LegacyUser updated = new LegacyUser(7, "person@example.com", SALT, HASH, false, "小明");
         when(accounts.enabled()).thenReturn(true);
-        when(accounts.findById(7)).thenReturn(Optional.of(current));
+        when(accounts.findLightById(7)).thenReturn(Optional.of(current));
         when(accounts.updateProfile("person@example.com", "小明", "")).thenReturn(updated);
         SessionManager sessions = new SessionManager(new MockEnvironment()
             .withProperty("POC_SESSION_SECRET", "0123456789abcdef0123456789abcdef"));
@@ -106,16 +106,18 @@ class AuthControllerTest {
         AccountService accounts = mock(AccountService.class);
         LegacyUser current = new LegacyUser(7, "person@example.com", SALT, HASH, false, "person");
         when(accounts.enabled()).thenReturn(true);
-        when(accounts.findById(7)).thenReturn(Optional.of(current));
+        when(accounts.findLightById(7)).thenReturn(Optional.of(current));
+        var mcpTokens = mock(com.jobtracker.careerflow.mcp.McpTokenStore.class);
         SessionManager sessions = new SessionManager(new MockEnvironment()
             .withProperty("POC_SESSION_SECRET", "0123456789abcdef0123456789abcdef"));
-        AuthController controller = new AuthController(legacy, new LegacyPasswordVerifier(), sessions, null, accounts);
+        AuthController controller = new AuthController(legacy, new LegacyPasswordVerifier(), sessions, null, accounts, mcpTokens);
 
         var response = controller.changePassword(sessions.issue(7),
             new AuthController.PasswordChangeRequest("old-password", "new-password-123"), secureRequest());
 
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
         verify(accounts).changePassword("person@example.com", "old-password", "new-password-123");
+        verify(mcpTokens).revokeAllForUser("person@example.com");
     }
 
     private MockHttpServletRequest secureRequest() {

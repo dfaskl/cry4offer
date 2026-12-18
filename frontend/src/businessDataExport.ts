@@ -1,4 +1,5 @@
 import { isFormalInterview } from './eventClassification'
+import { calculateBaseMetrics, createEmptyOffer, type OfferRecord } from './offerCalculation'
 import type ExcelJS from 'exceljs'
 import type { BusinessData, JobApplication, JobEvent, User } from './jobTrackerStore'
 import { shanghaiDateKey } from './shanghaiTime'
@@ -12,6 +13,7 @@ type TimelineNode = {
   state: string
   location: string
   notes: string
+  interviewQuestions: string
 }
 
 const COLORS = {
@@ -30,7 +32,7 @@ const COLORS = {
 } as const
 
 export function exportRawBusinessData(data: BusinessData, user: ExportUser) {
-  const clean = structuredClone(data)
+  const clean = JSON.parse(JSON.stringify(data)) as BusinessData
   if (clean.settings && typeof clean.settings === 'object') delete clean.settings.apiKey
   const payload = JSON.stringify(clean, null, 2)
   downloadBlob(new Blob([payload], { type: 'application/json;charset=utf-8' }), `${fileStem(user)}-原始数据-${shanghaiDateKey()}.json`)
@@ -57,6 +59,15 @@ export async function exportReadableBusinessData(data: BusinessData, user: Expor
 
   buildRecordsSheet(records, applications, events, user)
   buildTimelineSheet(details, applications, events, user)
+  const offerWorkbench = (data.settings && typeof data.settings === 'object' ? (data.settings as Record<string, unknown>).offerWorkbench : null) as { offers?: Partial<OfferRecord>[] } | null
+  const rawOffers = Array.isArray(offerWorkbench?.offers) ? offerWorkbench.offers : []
+  if (rawOffers.length) {
+    const offerSheet = workbook.addWorksheet('Offer 方案', {
+      views: [{ state: 'frozen', ySplit: 4 }],
+      properties: { tabColor: { argb: COLORS.offer } }
+    })
+    buildOffersSheet(offerSheet, rawOffers.map(item => createEmptyOffer(item)), user)
+  }
 
   const buffer = await workbook.xlsx.writeBuffer()
   downloadBlob(
@@ -134,14 +145,15 @@ function buildTimelineSheet(
     { header: '节点名称', key: 'name', width: 24 },
     { header: '节点状态', key: 'state', width: 13 },
     { header: '地点／视频链接', key: 'location', width: 40 },
-    { header: '日程备注', key: 'notes', width: 42 }
+    { header: '日程备注', key: 'notes', width: 42 },
+    { header: '面试回顾', key: 'interviewQuestions', width: 48 }
   ]
   sheet.columns = columns
   addSheetHeading(sheet, columns.length, '投递时间线明细', user, applications.length, events.length)
   const header = sheet.getRow(4)
   header.values = columns.map(column => column.header)
   styleHeader(header)
-  sheet.autoFilter = { from: 'A4', to: 'J4' }
+  sheet.autoFilter = { from: 'A4', to: 'K4' }
 
   applications.forEach((application, applicationIndex) => {
     const nodes = buildTimeline(application, events)
@@ -156,10 +168,12 @@ function buildTimelineSheet(
         name: node.name,
         state: node.state,
         location: node.location || '—',
-        notes: node.notes || '—'
+        notes: node.notes || '—',
+        interviewQuestions: node.interviewQuestions || '—'
       })
       styleDataRow(row, applicationIndex, nodeFill(node.name))
       row.getCell('notes').alignment = { vertical: 'top', wrapText: true }
+      row.getCell('interviewQuestions').alignment = { vertical: 'top', wrapText: true }
       const link = firstUrl(node.location)
       if (link) {
         row.getCell('location').value = { text: node.location, hyperlink: link }
@@ -232,7 +246,8 @@ function buildTimeline(application: JobApplication, allEvents: JobEvent[]): Time
     name: '已投递',
     state: applicationEvents.length || application.stage !== '已投递' ? '已完成' : '当前阶段',
     location: '',
-    notes: ''
+    notes: '',
+    interviewQuestions: ''
   }]
   applicationEvents.forEach(event => nodes.push({
     order: nodes.length + 1,
@@ -241,7 +256,8 @@ function buildTimeline(application: JobApplication, allEvents: JobEvent[]): Time
     name: eventName(event),
     state: eventState(event),
     location: text(event.location),
-    notes: text(event.notes)
+    notes: text(event.notes),
+    interviewQuestions: text(event.interviewQuestions)
   }))
 
   const status = text(application.status, '')
@@ -253,9 +269,9 @@ function buildTimeline(application: JobApplication, allEvents: JobEvent[]): Time
   const latestEvent = applicationEvents[applicationEvents.length - 1]
   const latestPending = latestEvent && !latestEvent.completed && !latestEvent.missed && !latestEvent.abandoned
   if (statusLabel && statusLabel !== nodes[nodes.length - 1]?.name && !(statusLabel === '等待结果' && latestPending)) {
-    nodes.push({ order: nodes.length + 1, time: '当前', timeMode: '当前状态', name: statusLabel, state: '当前状态', location: '', notes: '' })
+    nodes.push({ order: nodes.length + 1, time: '当前', timeMode: '当前状态', name: statusLabel, state: '当前状态', location: '', notes: '', interviewQuestions: '' })
   } else if (!applicationEvents.length && application.stage && application.stage !== '已投递') {
-    nodes.push({ order: nodes.length + 1, time: '当前', timeMode: '当前状态', name: text(application.stage), state: '当前阶段', location: '', notes: '' })
+    nodes.push({ order: nodes.length + 1, time: '当前', timeMode: '当前状态', name: text(application.stage), state: '当前阶段', location: '', notes: '', interviewQuestions: '' })
   }
   return nodes
 }
@@ -342,9 +358,62 @@ function firstUrl(value: string) {
   return value.match(/https?:\/\/[^\s]+/i)?.[0] || ''
 }
 
+function buildOffersSheet(sheet: ExcelJS.Worksheet, offers: OfferRecord[], user: ExportUser) {
+  const columns = [
+    { header: '序号', key: 'index', width: 8 },
+    { header: '公司', key: 'company', width: 22 },
+    { header: '岗位', key: 'position', width: 26 },
+    { header: '城市', key: 'city', width: 12 },
+    { header: '月薪（元）', key: 'baseMonthly', width: 14 },
+    { header: '月数', key: 'months', width: 10 },
+    { header: '首年总包（元）', key: 'firstYearTotal', width: 16 },
+    { header: '年均总包（元）', key: 'annualAverageTotal', width: 16 },
+    { header: '税后估算（元）', key: 'estimatedAfterTaxAnnual', width: 16 },
+    { header: '税后+双边公积金（元）', key: 'estimatedTotalNetAnnual', width: 20 },
+    { header: '工作制', key: 'workSchedule', width: 14 },
+    { header: '状态', key: 'decisionStatus', width: 12 },
+    { header: '截止日期', key: 'deadline', width: 14 },
+    { header: '备注', key: 'notes', width: 34 },
+  ]
+  sheet.columns = columns
+  addSheetHeading(sheet, columns.length, 'Offer 对比方案', user, offers.length, 0)
+  const header = sheet.getRow(4)
+  header.values = columns.map(column => column.header)
+  styleHeader(header)
+  sheet.autoFilter = { from: 'A4', to: 'N4' }
+
+  offers.forEach((offer, index) => {
+    const metrics = calculateBaseMetrics(offer)
+    const statusText = offer.decisionStatus === 'accepted' ? '已接受' : offer.decisionStatus === 'declined' ? '已婉拒' : '考虑中'
+    const row = sheet.addRow({
+      index: index + 1,
+      company: text(offer.company),
+      position: text(offer.position),
+      city: text(offer.city),
+      baseMonthly: offer.baseMonthly,
+      months: offer.months,
+      firstYearTotal: metrics.firstYearTotal,
+      annualAverageTotal: metrics.annualAverageTotal,
+      estimatedAfterTaxAnnual: metrics.estimatedAfterTaxAnnual,
+      estimatedTotalNetAnnual: metrics.estimatedTotalNetAnnual,
+      workSchedule: text(offer.workSchedule),
+      decisionStatus: statusText,
+      deadline: text(offer.deadline),
+      notes: text(offer.notes),
+    })
+    styleDataRow(row, index, COLORS.offer)
+  })
+  sheet.pageSetup = { orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0 }
+}
+
+function sanitizeFormulaCell(value: string): string {
+  if (!value || value === '—') return value
+  return /^[=+\-@\t\r]/.test(value) ? `'${value}` : value
+}
+
 function text(value: unknown, fallback = '—') {
   const result = String(value ?? '').trim()
-  return result || fallback
+  return result ? sanitizeFormulaCell(result) : fallback
 }
 
 function fileStem(user: ExportUser) {

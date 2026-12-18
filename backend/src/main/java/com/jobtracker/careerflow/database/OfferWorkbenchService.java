@@ -284,11 +284,7 @@ public class OfferWorkbenchService {
         if (raw == null || !raw.isObject()) {
             return defaultState();
         }
-        try {
-            return cleanState(raw);
-        } catch (OfferValidationException ignored) {
-            return defaultState();
-        }
+        return cleanState(raw, true);
     }
 
     private ObjectNode defaultState() {
@@ -310,6 +306,10 @@ public class OfferWorkbenchService {
     }
 
     private ObjectNode cleanState(JsonNode input) {
+        return cleanState(input, false);
+    }
+
+    private ObjectNode cleanState(JsonNode input, boolean tolerant) {
         ObjectNode result = mapper.createObjectNode();
         result.set("weights", cleanWeights(input.path("weights")));
 
@@ -317,15 +317,20 @@ public class OfferWorkbenchService {
         Set<String> validIds = new HashSet<>();
         JsonNode rawOffers = input.path("offers");
         if (rawOffers.isArray()) {
-            if (rawOffers.size() > MAX_OFFERS) {
+            if (!tolerant && rawOffers.size() > MAX_OFFERS) {
                 throw new OfferValidationException("最多保存 " + MAX_OFFERS + " 条 Offer 记录");
             }
             String now = Instant.now().toString();
             for (JsonNode entry : rawOffers) {
+                if (offers.size() >= MAX_OFFERS) break;
                 if (!entry.isObject()) continue;
-                ObjectNode offer = cleanOffer(entry, validIds, now);
-                validIds.add(offer.path("id").asText());
-                offers.add(offer);
+                try {
+                    ObjectNode offer = cleanOffer(entry, validIds, now);
+                    validIds.add(offer.path("id").asText());
+                    offers.add(offer);
+                } catch (OfferValidationException ignored) {
+                    if (!tolerant) throw ignored;
+                }
             }
         }
 

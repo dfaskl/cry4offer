@@ -253,10 +253,16 @@ function calendarEventsOn(key: string): CalendarEvent[] {
   return eventsByDate.value.get(key) || []
 }
 
-function eventStyle(entry: CalendarEvent, displayIndex?: number) {
+function eventColorStyle(entry: CalendarEvent) {
   return {
     '--event-color': semanticColorToken(entry.event),
-    gridRow: String((displayIndex ?? entry.lane) + 1),
+  }
+}
+
+function eventStyle(entry: CalendarEvent) {
+  return {
+    '--event-color': semanticColorToken(entry.event),
+    gridRow: String(entry.lane + 1),
   }
 }
 
@@ -475,9 +481,9 @@ async function remove(item: EventItem) {
               <span class="day-number">{{ cell.day }}</span>
               <span class="day-events">
                 <small
-                  v-for="(entry, index) in visibleCalendarEntries(cell.key, cell.events)"
+                  v-for="entry in visibleCalendarEntries(cell.key, cell.events)"
                   :key="entry.event.id + entry.position"
-                  :style="eventStyle(entry, index)"
+                  :style="eventStyle(entry)"
                   :class="['event-chip', entry.position, { completed: entry.event.completed, missed: entry.event.missed, abandoned: entry.event.abandoned }]"
                 >
                   {{ entry.position === 'point' || entry.position === 'start' || cellIndex % 7 === 0 ? `${entry.event.company} · ${entry.event.title || entry.event.type}` : '' }}
@@ -503,7 +509,7 @@ async function remove(item: EventItem) {
                 v-for="entry in group.entries"
                 :key="entry.event.id"
                 class="agenda-card"
-                :style="eventStyle(entry)"
+                :style="eventColorStyle(entry)"
                 :class="{ completed: entry.event.completed, missed: entry.event.missed, abandoned: entry.event.abandoned }"
               >
                 <div class="event-main">
@@ -531,7 +537,7 @@ async function remove(item: EventItem) {
 
                 <div class="event-actions">
                   <button type="button" class="secondary icon-button compact-icon" aria-label="编辑日程" title="编辑" @click="edit(entry.event)"><AppIcon name="edit" :size="15" /></button>
-                  <button v-if="entry.event.completed" type="button" class="secondary icon-button compact-icon" aria-label="恢复日程" title="恢复待办" @click="resolve(entry.event, 'restore')"><AppIcon name="undo" :size="15" /></button>
+                  <button v-if="entry.event.completed || entry.event.missed || entry.event.abandoned" type="button" class="secondary icon-button compact-icon" aria-label="恢复日程" title="恢复待办" @click="resolve(entry.event, 'restore')"><AppIcon name="undo" :size="15" /></button>
                   <template v-else>
                     <button type="button" class="success-button icon-button compact-icon" aria-label="完成日程" title="标记完成" @click="resolve(entry.event, 'complete')"><AppIcon name="check" :size="15" /></button>
                     <button type="button" class="warning-button icon-button compact-icon" aria-label="放弃日程" title="放弃" @click="resolve(entry.event, 'abandon')"><AppIcon name="ban" :size="15" /></button>
@@ -665,6 +671,7 @@ async function remove(item: EventItem) {
   border: 1px solid var(--color-border);
   border-radius: var(--radius-lg);
   background: var(--color-card);
+  box-shadow: var(--shadow-panel), var(--card-inset-highlight, 0 0 0 transparent);
   overflow: hidden;
 }
 
@@ -707,7 +714,7 @@ async function remove(item: EventItem) {
   display: grid;
   grid-template-columns: repeat(7, minmax(0, 1fr));
   border-bottom: 1px solid var(--color-border);
-  background: var(--color-muted);
+  background: color-mix(in srgb, var(--color-muted) 65%, var(--color-card));
   flex: none;
 }
 .weekdays b {

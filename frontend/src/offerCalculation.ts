@@ -54,6 +54,10 @@ export type OfferMetrics = {
   annualAverageTotal: number
   monthlyCashAverage: number
   estimatedAfterTaxAnnual: number
+  housingFundDoubleAnnual: number
+  estimatedTotalNetAnnual: number
+  estimatedHourlyNet: number | null
+  probationLossEstimate: number
   compensationScore: number
   weightedScore: number
 }
@@ -158,6 +162,25 @@ function chineseAnnualIncomeTax(taxableIncome: number): number {
   return taxableIncome * 0.45 - 181_920
 }
 
+function estimateAnnualWorkHours(schedule: string): number | null {
+  const text = String(schedule || '').trim().toLowerCase()
+  if (!text) return null
+  if (text.includes('996')) return 12 * 6 * 50
+  if (text.includes('995') || text.includes('10-9-5') || text.includes('1095')) return 10 * 5 * 50
+  if (text.includes('大小周')) return 9.5 * 5.5 * 50
+  if (text.includes('965') || text.includes('955') || text.includes('双休') || text.includes('朝九晚五') || text.includes('朝九晚六') || text.includes('弹性')) return 8 * 5 * 50
+  const triple = text.match(/(\d{1,2})\s*[-/]\s*(\d{1,2})\s*[-/]\s*([567])/)
+  if (triple) {
+    const start = Number(triple[1])
+    let end = Number(triple[2])
+    const days = Number(triple[3])
+    if (end <= start) end += 12
+    const daily = Math.max(4, Math.min(16, end - start - 1))
+    return Math.round(daily * days * 50)
+  }
+  return null
+}
+
 export function calculateBaseMetrics(offer: OfferRecord): Omit<OfferMetrics, 'compensationScore' | 'weightedScore'> {
   const baseMonthly = Math.max(0, Number(offer.baseMonthly) || 0)
   const months = Math.max(1, Number(offer.months) || 12)
@@ -167,6 +190,7 @@ export function calculateBaseMetrics(offer: OfferRecord): Omit<OfferMetrics, 'co
   const equityAnnual = Math.max(0, Number(offer.equityAnnual) || 0)
   const subsidyMonthly = Math.max(0, Number(offer.subsidyMonthly) || 0)
   const insuranceRate = Math.min(45, Math.max(0, Number(offer.insuranceRate) || 0))
+  const probationRate = Math.min(100, Math.max(0, Number(offer.probationRate) || 100))
 
   const fixedAnnual = baseMonthly * months
   const subsidyAnnual = subsidyMonthly * 12
@@ -178,10 +202,16 @@ export function calculateBaseMetrics(offer: OfferRecord): Omit<OfferMetrics, 'co
   // Standard simplified Chinese personal tax + employee social insurance/housing fund deduction
   const insuranceBaseAnnual = Math.min(baseMonthly, 36_000) * 12
   const employeeInsuranceAnnual = insuranceBaseAnnual * (insuranceRate / 100)
+  const estimatedHousingRate = Math.max(0, insuranceRate - 10.5)
+  const housingFundDoubleAnnual = Math.round(insuranceBaseAnnual * (estimatedHousingRate / 100) * 2)
   const taxableGross = fixedAnnual + bonusAnnual + signOnAnnualized + equityAnnual
   const taxableIncome = Math.max(0, taxableGross - employeeInsuranceAnnual - 60_000)
   const tax = chineseAnnualIncomeTax(taxableIncome)
   const estimatedAfterTaxAnnual = Math.max(0, Math.round(taxableGross - employeeInsuranceAnnual - tax + subsidyAnnual))
+  const estimatedTotalNetAnnual = estimatedAfterTaxAnnual + housingFundDoubleAnnual
+  const annualHours = estimateAnnualWorkHours(offer.workSchedule)
+  const estimatedHourlyNet = annualHours && estimatedTotalNetAnnual > 0 ? Math.round(estimatedTotalNetAnnual / annualHours) : null
+  const probationLossEstimate = probationRate < 100 ? Math.round(baseMonthly * 6 * (1 - probationRate / 100)) : 0
 
   return {
     fixedAnnual: Math.round(fixedAnnual),
@@ -191,6 +221,10 @@ export function calculateBaseMetrics(offer: OfferRecord): Omit<OfferMetrics, 'co
     annualAverageTotal: Math.round(annualAverageTotal),
     monthlyCashAverage: Math.round(monthlyCashAverage),
     estimatedAfterTaxAnnual,
+    housingFundDoubleAnnual,
+    estimatedTotalNetAnnual,
+    estimatedHourlyNet,
+    probationLossEstimate,
   }
 }
 
@@ -222,12 +256,18 @@ export function evaluateOffers(offers: OfferRecord[], weights: OfferWeights): Ma
   const maxTotal = Math.max(...totals)
   const minTotal = Math.min(...totals)
 
-  const wComp = Math.max(0, Number(weights.compensation) || 0)
-  const wGrowth = Math.max(0, Number(weights.growth) || 0)
-  const wWlb = Math.max(0, Number(weights.wlb) || 0)
-  const wCity = Math.max(0, Number(weights.city) || 0)
-  const wTeam = Math.max(0, Number(weights.team) || 0)
-  const weightSum = wComp + wGrowth + wWlb + wCity + wTeam || 100
+  const rawComp = Math.max(0, Number(weights.compensation) || 0)
+  const rawGrowth = Math.max(0, Number(weights.growth) || 0)
+  const rawWlb = Math.max(0, Number(weights.wlb) || 0)
+  const rawCity = Math.max(0, Number(weights.city) || 0)
+  const rawTeam = Math.max(0, Number(weights.team) || 0)
+  const rawSum = rawComp + rawGrowth + rawWlb + rawCity + rawTeam
+  const wComp = rawSum > 0 ? rawComp : DEFAULT_OFFER_WEIGHTS.compensation
+  const wGrowth = rawSum > 0 ? rawGrowth : DEFAULT_OFFER_WEIGHTS.growth
+  const wWlb = rawSum > 0 ? rawWlb : DEFAULT_OFFER_WEIGHTS.wlb
+  const wCity = rawSum > 0 ? rawCity : DEFAULT_OFFER_WEIGHTS.city
+  const wTeam = rawSum > 0 ? rawTeam : DEFAULT_OFFER_WEIGHTS.team
+  const weightSum = wComp + wGrowth + wWlb + wCity + wTeam
 
   for (const offer of offers) {
     const base = baseMap.get(offer.id)!

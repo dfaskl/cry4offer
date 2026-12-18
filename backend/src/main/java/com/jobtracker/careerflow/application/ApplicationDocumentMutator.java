@@ -10,6 +10,7 @@ import tools.jackson.databind.node.ObjectNode;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 import java.util.HashSet;
@@ -28,7 +29,7 @@ public class ApplicationDocumentMutator {
 
     @Autowired
     public ApplicationDocumentMutator(ObjectMapper objectMapper) {
-        this(objectMapper, Clock.systemUTC());
+        this(objectMapper, Clock.system(ZoneId.of("Asia/Shanghai")));
     }
 
     ApplicationDocumentMutator(ObjectMapper objectMapper, Clock clock) {

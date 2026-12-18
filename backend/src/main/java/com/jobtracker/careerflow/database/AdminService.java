@@ -225,6 +225,15 @@ public class AdminService {
             try {
                 AdminIdentity admin = requireAdmin(connection, adminEmail);
                 TargetUser target = lockTarget(connection, targetId);
+                try (PreparedStatement duplicate = connection.prepareStatement(
+                    "SELECT 1 FROM users WHERE lower(trim(display_name))=lower(?) AND id<>?"
+                )) {
+                    duplicate.setString(1, cleanName);
+                    duplicate.setLong(2, target.id());
+                    try (ResultSet result = duplicate.executeQuery()) {
+                        if (result.next()) throw new AdminValidationException("该用户名已被使用，请换一个名称");
+                    }
+                }
                 try (PreparedStatement statement = connection.prepareStatement(
                     "UPDATE users SET display_name=? WHERE id=?"
                 )) {
@@ -301,9 +310,13 @@ public class AdminService {
                     throw new AdminValidationException("确认邮箱不匹配");
                 }
                 insertAudit(connection, admin.id(), target.id(), target.email(), "delete-user");
+                Long oldGroupId = target.groupId();
                 try (PreparedStatement statement = connection.prepareStatement("DELETE FROM users WHERE id=?")) {
                     statement.setLong(1, target.id());
                     if (statement.executeUpdate() != 1) throw new AdminNotFoundException("用户不存在");
+                }
+                if (oldGroupId != null) {
+                    GroupService.reconcileGroupAfterMemberRemoval(connection, oldGroupId);
                 }
                 connection.commit();
                 return new DeleteResult(true);
@@ -324,7 +337,7 @@ public class AdminService {
             try {
                 AdminIdentity admin = requireAdmin(connection, adminEmail);
                 try (PreparedStatement duplicate = connection.prepareStatement(
-                    "SELECT 1 FROM interview_groups WHERE lower(name)=lower(?)"
+                    "SELECT 1 FROM interview_groups WHERE lower(trim(name))=lower(?)"
                 )) {
                     duplicate.setString(1, cleanName);
                     try (ResultSet result = duplicate.executeQuery()) {
@@ -396,16 +409,118 @@ public class AdminService {
                         }
                     }
                 }
+                Long oldGroupId = target.groupId();
                 try (PreparedStatement statement = connection.prepareStatement("UPDATE users SET group_id=? WHERE id=?")) {
                     if (groupId == null) statement.setNull(1, java.sql.Types.BIGINT);
                     else statement.setLong(1, groupId);
                     statement.setLong(2, target.id());
                     statement.executeUpdate();
                 }
+                if (oldGroupId != null && !oldGroupId.equals(groupId)) {
+                    GroupService.reconcileGroupAfterMemberRemoval(connection, oldGroupId);
+                }
+                if (groupId != null) {
+                    GroupService.ensureGroupCreatorIfEmpty(connection, groupId, target.id());
+                    GroupService.cancelPendingRequestsForUser(connection, target.id(), admin.id());
+                }
                 insertAudit(connection, admin.id(), target.id(), target.email(),
                     groupId == null ? "remove-interview-group" : "assign-interview-group");
                 connection.commit();
                 return new GroupAssignmentResult(true, groupId == null ? "" : String.valueOf(groupId));
+            } catch (Exception exception) {
+                connection.rollback();
+                throw exception;
+            }
+        }
+    }
+
+    public GroupResult setGroupCreator(String adminEmail, long groupId, long memberId) throws Exception {
+        try (Connection connection = openConnection()) {
+            connection.setAutoCommit(false);
+            try {
+                AdminIdentity admin = requireAdmin(connection, adminEmail);
+                String groupName;
+                try (PreparedStatement checkGroup = connection.prepareStatement(
+                    "SELECT name FROM interview_groups WHERE id=?"
+                )) {
+                    checkGroup.setLong(1, groupId);
+                    try (ResultSet result = checkGroup.executeQuery()) {
+                        if (!result.next()) throw new AdminNotFoundException("小组不存在");
+                        groupName = result.getString(1);
+                    }
+                }
+                String memberEmail;
+                try (PreparedStatement checkMember = connection.prepareStatement(
+                    "SELECT email FROM users WHERE id=? AND group_id=?"
+                )) {
+                    checkMember.setLong(1, memberId);
+                    checkMember.setLong(2, groupId);
+                    try (ResultSet result = checkMember.executeQuery()) {
+                        if (!result.next()) throw new AdminValidationException("目标用户不在该小组中");
+                        memberEmail = result.getString(1);
+                    }
+                }
+                try (PreparedStatement update = connection.prepareStatement(
+                    "UPDATE interview_groups SET creator_user_id=? WHERE id=?"
+                )) {
+                    update.setLong(1, memberId);
+                    update.setLong(2, groupId);
+                    update.executeUpdate();
+                }
+                insertAudit(connection, admin.id(), memberId, memberEmail + "（" + groupName + "）", "set-group-creator");
+                connection.commit();
+                return new GroupResult(true, String.valueOf(groupId));
+            } catch (Exception exception) {
+                connection.rollback();
+                throw exception;
+            }
+        }
+    }
+
+    public ReminderSendResult sendConfigReminder(
+        String adminEmail,
+        long targetId,
+        List<String> rawItems,
+        String rawNote
+    ) throws Exception {
+        List<String> validItems = new ArrayList<>();
+        if (rawItems != null) {
+            for (String item : rawItems) {
+                String clean = item == null ? "" : item.trim().toLowerCase(Locale.ROOT);
+                if (("api".equals(clean) || "mail".equals(clean) || "resume".equals(clean)) && !validItems.contains(clean)) {
+                    validItems.add(clean);
+                }
+            }
+        }
+        if (validItems.isEmpty()) {
+            throw new AdminValidationException("请至少选择一项需要提醒的配置");
+        }
+        String note = rawNote == null ? "" : rawNote.trim();
+        if (note.length() > 300) {
+            throw new AdminValidationException("提醒附言不能超过 300 字");
+        }
+        String missingJson = objectMapper.writeValueAsString(validItems);
+        try (Connection connection = openConnection()) {
+            connection.setAutoCommit(false);
+            try {
+                AdminIdentity admin = requireAdmin(connection, adminEmail);
+                TargetUser target = lockTarget(connection, targetId);
+                long reminderId;
+                try (PreparedStatement insert = connection.prepareStatement(
+                    "INSERT INTO user_config_reminders(user_id,admin_user_id,missing_items,note) VALUES(?,?,?,?) RETURNING id"
+                )) {
+                    insert.setLong(1, target.id());
+                    insert.setLong(2, admin.id());
+                    insert.setString(3, missingJson);
+                    insert.setString(4, note);
+                    try (ResultSet result = insert.executeQuery()) {
+                        result.next();
+                        reminderId = result.getLong(1);
+                    }
+                }
+                insertAudit(connection, admin.id(), target.id(), target.email(), "remind-user-config");
+                connection.commit();
+                return new ReminderSendResult(true, String.valueOf(reminderId), List.copyOf(validItems));
             } catch (Exception exception) {
                 connection.rollback();
                 throw exception;
@@ -501,14 +616,60 @@ public class AdminService {
     }
 
     private List<GroupView> groups(Connection connection) throws Exception {
+        Map<Long, List<GroupMember>> membersByGroup = new HashMap<>();
+        try (PreparedStatement memberStmt = connection.prepareStatement(
+            "SELECT u.id,u.email,u.display_name,u.group_id,g.creator_user_id "
+                + "FROM users u JOIN interview_groups g ON g.id=u.group_id "
+                + "ORDER BY CASE WHEN u.id=g.creator_user_id THEN 0 ELSE 1 END,u.created_at ASC,u.id ASC"
+        ); ResultSet result = memberStmt.executeQuery()) {
+            while (result.next()) {
+                long gid = result.getLong("group_id");
+                long uid = result.getLong("id");
+                Object creatorObj = result.getObject("creator_user_id");
+                boolean isCreator = creatorObj != null && ((Number) creatorObj).longValue() == uid;
+                String email = result.getString("email");
+                String display = result.getString("display_name");
+                if (display == null || display.isBlank()) {
+                    int at = email.indexOf('@');
+                    display = at > 0 ? email.substring(0, at) : email;
+                }
+                membersByGroup.computeIfAbsent(gid, ignored -> new ArrayList<>())
+                    .add(new GroupMember(String.valueOf(uid), email, display, isCreator));
+            }
+        }
+        Map<Long, Integer> pendingByGroup = new HashMap<>();
+        try (PreparedStatement reqStmt = connection.prepareStatement(
+            "SELECT group_id,COUNT(*) AS cnt FROM group_join_requests WHERE status='pending' GROUP BY group_id"
+        ); ResultSet result = reqStmt.executeQuery()) {
+            while (result.next()) {
+                pendingByGroup.put(result.getLong("group_id"), result.getInt("cnt"));
+            }
+        }
         List<GroupView> groups = new ArrayList<>();
         try (PreparedStatement statement = connection.prepareStatement(
-            "SELECT g.id,g.name,COUNT(u.id) AS member_count FROM interview_groups g "
-                + "LEFT JOIN users u ON u.group_id=g.id GROUP BY g.id,g.name ORDER BY lower(g.name),g.id"
+            "SELECT g.id,g.name,g.creator_user_id,c.display_name AS creator_display_name,c.email AS creator_email,"
+                + "COUNT(u.id) AS member_count FROM interview_groups g "
+                + "LEFT JOIN users c ON c.id=g.creator_user_id "
+                + "LEFT JOIN users u ON u.group_id=g.id "
+                + "GROUP BY g.id,g.name,g.creator_user_id,c.display_name,c.email ORDER BY lower(g.name),g.id"
         ); ResultSet result = statement.executeQuery()) {
             while (result.next()) {
-                groups.add(new GroupView(String.valueOf(result.getLong("id")), result.getString("name"),
-                    result.getInt("member_count")));
+                long gid = result.getLong("id");
+                String creatorName = string(result.getObject("creator_display_name")).trim();
+                if (creatorName.isBlank()) {
+                    String creatorEmail = string(result.getObject("creator_email")).trim();
+                    int at = creatorEmail.indexOf('@');
+                    creatorName = at > 0 ? creatorEmail.substring(0, at) : creatorEmail;
+                }
+                groups.add(new GroupView(
+                    String.valueOf(gid),
+                    result.getString("name"),
+                    result.getInt("member_count"),
+                    string(result.getObject("creator_user_id")),
+                    creatorName,
+                    List.copyOf(membersByGroup.getOrDefault(gid, List.of())),
+                    pendingByGroup.getOrDefault(gid, 0)
+                ));
             }
         }
         return List.copyOf(groups);
@@ -575,8 +736,12 @@ public class AdminService {
                 if (parts.length != 3) return "";
                 String key = com.jobtracker.careerflow.config.AppEnvironment.encryptionKey(environment);
                 if (key == null || key.length() < 32) return "";
-                return crypto.decrypt(key, Base64.getUrlDecoder().decode(parts[0]),
-                    Base64.getUrlDecoder().decode(parts[1]), Base64.getUrlDecoder().decode(parts[2]));
+                try {
+                    return crypto.decrypt(key, Base64.getUrlDecoder().decode(parts[0]),
+                        Base64.getUrlDecoder().decode(parts[1]), Base64.getUrlDecoder().decode(parts[2]));
+                } catch (Exception ignored) {
+                    return "";
+                }
             }
         }
         // Environment-provided codes can be shown to an authenticated administrator too.
@@ -631,12 +796,18 @@ public class AdminService {
 
     private TargetUser lockTarget(Connection connection, long targetId) throws Exception {
         try (PreparedStatement statement = connection.prepareStatement(
-            "SELECT id,email,is_admin FROM users WHERE id=? FOR UPDATE"
+            "SELECT id,email,is_admin,group_id FROM users WHERE id=? FOR UPDATE"
         )) {
             statement.setLong(1, targetId);
             try (ResultSet result = statement.executeQuery()) {
                 if (!result.next()) throw new AdminNotFoundException("用户不存在");
-                return new TargetUser(result.getLong("id"), result.getString("email"), result.getBoolean("is_admin"));
+                Object grp = result.getObject("group_id");
+                return new TargetUser(
+                    result.getLong("id"),
+                    result.getString("email"),
+                    result.getBoolean("is_admin"),
+                    grp == null ? null : ((Number) grp).longValue()
+                );
             }
         }
     }
@@ -740,7 +911,7 @@ public class AdminService {
     }
 
     private record AdminIdentity(long id, String email) {}
-    private record TargetUser(long id, String email, boolean admin) {}
+    private record TargetUser(long id, String email, boolean admin, Long groupId) {}
     private record UserDocument(long id, String email, String json) {}
     private record SummaryCounts(int totalUsers, int enabledUsers, int totalApplications) {}
 
@@ -753,7 +924,9 @@ public class AdminService {
                            String createdAt, String lastActiveAt, int applicationCount, int eventCount,
                            boolean hasApiKey, boolean hasMailAccount, boolean hasResume,
                            String groupId, String groupName) {}
-    public record GroupView(String id, String name, int memberCount) {}
+    public record GroupMember(String id, String email, String displayName, boolean isCreator) {}
+    public record GroupView(String id, String name, int memberCount, String creatorUserId, String creatorName,
+                            List<GroupMember> members, int pendingRequestCount) {}
     public record AuditView(String id, String action, String targetEmail, String createdAt) {}
     public record Overview(CurrentAdmin currentUser, Summary summary, List<GroupView> groups, List<UserView> users,
                            boolean usersTruncated, List<AuditView> audit) {}
@@ -772,6 +945,7 @@ public class AdminService {
     public record DeleteResult(boolean ok) {}
     public record GroupResult(boolean ok, String groupId) {}
     public record GroupAssignmentResult(boolean ok, String groupId) {}
+    public record ReminderSendResult(boolean ok, String reminderId, List<String> missingItems) {}
 
     public static class AdminDisabledException extends RuntimeException {
         public AdminDisabledException(String message) { super(message); }

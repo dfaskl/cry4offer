@@ -1,7 +1,7 @@
 # CareerFlow Codex 会话交接文档
 
 > 最后更新：2026-10-02（Asia/Shanghai）  
-> 工作区：`D:\codes\desktop-tool`  
+> 工作区：`D:\codes\cry4offer`  
 > 当前基线提交：`f0e5dba`（Harden AI mail recognition）
 
 ## 1. 新会话首先要做什么

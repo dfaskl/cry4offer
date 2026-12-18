@@ -1,6 +1,7 @@
 import { api, ApiError } from './api'
 
 let inFlight: Promise<unknown> | null = null
+let streamInFlight: Promise<void> | null = null
 const INTERVIEW_SUMMARY_UPDATED_KEY = 'careerflow:interview-summary:updated-at'
 
 export function notifyInterviewSummaryUpdated(): void {
@@ -30,6 +31,16 @@ export type InterviewSummaryStreamEvent =
   | { type: 'question'; question: string; answer: string; frequency?: number }
 
 export async function summarizeInterviewReviewsStream(
+  onEvent: (event: InterviewSummaryStreamEvent) => void,
+  force = false
+): Promise<void> {
+  if (streamInFlight) return streamInFlight
+  const task = runSummarizeInterviewReviewsStream(onEvent, force)
+  streamInFlight = task.finally(() => { streamInFlight = null })
+  return streamInFlight
+}
+
+async function runSummarizeInterviewReviewsStream(
   onEvent: (event: InterviewSummaryStreamEvent) => void,
   force = false
 ): Promise<void> {

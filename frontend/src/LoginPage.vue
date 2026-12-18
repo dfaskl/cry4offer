@@ -117,7 +117,7 @@ async function switchMode() {
                 :type="showPassword ? 'text' : 'password'"
                 :autocomplete="mode === 'login' ? 'current-password' : 'new-password'"
                 :placeholder="mode === 'login' ? '请输入密码' : '至少 10 位字符'"
-                minlength="10"
+                :minlength="mode === 'register' ? 10 : undefined"
                 required
                 @focus="passwordFocused = true"
                 @blur="passwordFocused = false"
@@ -136,14 +136,14 @@ async function switchMode() {
 
           <label v-if="mode === 'register'" for="registration-code">
             <span class="label-row">
-              <span>注册码</span>
+              <span>邀请码</span>
               <small>如管理员已开启则必填</small>
             </span>
             <input
               id="registration-code"
               v-model.trim="registrationCode"
               autocomplete="one-time-code"
-              placeholder="输入管理员提供的注册码"
+              placeholder="输入管理员提供的邀请码"
             >
           </label>
 
@@ -215,7 +215,10 @@ async function switchMode() {
   padding: 36px 44px;
   overflow: hidden;
   border-right: 1px solid var(--color-border);
-  background: var(--rail-surface);
+  background-color: var(--rail-surface);
+  background-image:
+    radial-gradient(ellipse 75% 55% at 18% 12%, var(--ambient-glow-1), transparent 70%),
+    radial-gradient(ellipse 65% 50% at 85% 88%, var(--ambient-glow-2), transparent 68%);
 }
 
 .login-brand,
@@ -276,12 +279,20 @@ async function switchMode() {
   align-items: center;
   justify-content: center;
   padding: 32px 24px;
-  background: var(--color-background);
+  background-color: var(--color-background);
+  background-image:
+    radial-gradient(ellipse 60% 45% at 82% 8%, var(--ambient-glow-1), transparent 68%),
+    radial-gradient(ellipse 50% 40% at 15% 92%, var(--ambient-glow-3), transparent 70%);
 }
 
 .entry-inner {
   width: 100%;
-  max-width: 380px;
+  max-width: 420px;
+  padding: 32px 30px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-xl);
+  background: var(--color-card);
+  box-shadow: var(--shadow-panel), var(--card-inset-highlight, 0 0 0 transparent);
 }
 
 .mobile-brand {
