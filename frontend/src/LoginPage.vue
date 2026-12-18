@@ -47,7 +47,7 @@ async function switchMode() {
   <main id="login-page" class="login-page">
     <a
       class="source-link"
-      href="https://github.com/dfaskl/job-tracker-desktop"
+      href="https://github.com/dfaskl/cry4offer"
       target="_blank"
       rel="noreferrer"
       aria-label="查看 GitHub 仓库"

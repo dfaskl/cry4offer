@@ -60,7 +60,7 @@ deploy-server.ps1        SSH 部署、备份、健康检查和失败回滚脚本
 ## 4. Git 与远程仓库
 
 - 默认分支：`main`
-- 远程仓库：`https://github.com/dfaskl/job-tracker-desktop.git`
+- 远程仓库：`https://github.com/dfaskl/cry4offer.git`
 - GitHub Actions 不随 push 自动构建。
 - 日常版本由本地 `build-jar.ps1` 构建。
 - 只有需要重新生成带 Java 21 JRE 的完整 Linux x64 压缩包时，才手动运行 GitHub Actions 的 `Manual package`。
