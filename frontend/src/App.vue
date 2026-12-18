@@ -74,10 +74,20 @@ onMounted(async () => {
   window.addEventListener('hashchange', enforceAuthRoute)
 })
 watch(store.user, (nextUser, prevUser) => {
-  enforceAuthRoute()
-  if (ready.value && !prevUser && nextUser) {
-    loginTransitionTrigger.value += 1
+  if (ready.value && prevUser && !nextUser) {
+    requestedRoute.value = ''
+    safeRemoveSession('job-tracker-requested-page')
+    replaceHash('login')
+    return
   }
+  if (ready.value && !prevUser && nextUser) {
+    requestedRoute.value = ''
+    safeRemoveSession('job-tracker-requested-page')
+    replaceHash('home')
+    loginTransitionTrigger.value += 1
+    return
+  }
+  enforceAuthRoute()
 })
 onBeforeUnmount(() => {
   window.removeEventListener('hashchange', enforceAuthRoute)
