@@ -4,7 +4,16 @@ import { api, ApiError, clearApiCache, setUnauthorizedHandler } from './api'
 export type User = { id: string; email: string; displayName?: string; avatar?: string }
 export type JobApplication = Record<string, unknown> & {
   id: string; company?: string; position?: string; city?: string; channel?: string
-  appliedDate?: string; stage?: string; status?: string; updatedAt?: string
+  appliedDate?: string; stage?: string; status?: string; resumeVersionId?: string; updatedAt?: string
+}
+export type ResumeAttachment = {
+  id: string
+  versionNumber: number
+  versionLabel: string
+  originalFilename: string
+  contentType: string
+  fileSize: number
+  createdAt: string
 }
 export type JobEvent = Record<string, unknown> & {
   id: string; applicationId?: string; title?: string; type?: string; date?: string
@@ -26,6 +35,11 @@ export type CollectedMail = { id: number; sender: string; subject: string; body:
 export type MailInbox = { accounts: MailAccount[]; messages: CollectedMail[]; pendingCount: number }
 const mailInbox = ref<MailInbox>({ accounts: [], messages: [], pendingCount: 0 })
 const pendingMailCount = computed(() => mailInbox.value.pendingCount)
+const resumeAttachments = ref<ResumeAttachment[]>([])
+const resumeAttachmentsLoaded = ref(false)
+const latestResumeAttachment = computed(() =>
+  resumeAttachments.value.length ? resumeAttachments.value[resumeAttachments.value.length - 1] : null
+)
 const newApplicationRequest = ref(0)
 const applicationDetailRequest = ref({ applicationId: '', sequence: 0 })
 let refreshPromise: Promise<void> | null = null
@@ -33,16 +47,20 @@ let refreshRequestId = 0
 let mailInboxReadPromise: Promise<void> | null = null
 let mailInboxSyncPromise: Promise<void> | null = null
 let mailInboxRequestId = 0
+let resumeFetchPromise: Promise<void> | null = null
+let resumeRequestId = 0
 let sessionGeneration = 0
 
 function resetSessionRequests() {
   sessionGeneration += 1
   refreshRequestId += 1
   mailInboxRequestId += 1
+  resumeRequestId += 1
   loading.value = false
   refreshPromise = null
   mailInboxReadPromise = null
   mailInboxSyncPromise = null
+  resumeFetchPromise = null
 }
 
 function clearLocalSession() {
@@ -51,6 +69,8 @@ function clearLocalSession() {
   user.value = null
   data.value = { applications: [], events: [] }
   mailInbox.value = { accounts: [], messages: [], pendingCount: 0 }
+  resumeAttachments.value = []
+  resumeAttachmentsLoaded.value = false
   applicationDetailRequest.value = { applicationId: '', sequence: applicationDetailRequest.value.sequence + 1 }
   error.value = ''
 }
@@ -76,6 +96,9 @@ function refresh(throwOnError = false, reportError = true, showLocalLoading = tr
       data.value = result.data || { applications: [], events: [] }
       readOnly.value = result.readOnly
       error.value = ''
+      if (result.user && !resumeAttachmentsLoaded.value) {
+        void refreshResumeAttachments()
+      }
     } catch (cause) {
       if (generation !== sessionGeneration || requestId !== refreshRequestId) return
       if (cause instanceof ApiError && cause.status === 401) {
@@ -168,6 +191,35 @@ async function logout() {
   }
 }
 
+function setResumeAttachments(items: ResumeAttachment[]) {
+  resumeAttachments.value = [...items].sort((a, b) => a.versionNumber - b.versionNumber)
+  resumeAttachmentsLoaded.value = true
+}
+
+function refreshResumeAttachments(force = false) {
+  if (!force && resumeFetchPromise) return resumeFetchPromise
+  const generation = sessionGeneration
+  const requestId = ++resumeRequestId
+  let request!: Promise<void>
+  request = (async () => {
+    try {
+      const result = await api<{ items: ResumeAttachment[] }>('/api/poc/resumes')
+      if (generation === sessionGeneration && requestId === resumeRequestId) {
+        setResumeAttachments(Array.isArray(result.items) ? result.items : [])
+      }
+    } catch (cause) {
+      if (cause instanceof ApiError && cause.status === 401 && generation === sessionGeneration && requestId === resumeRequestId) {
+        resumeAttachments.value = []
+        resumeAttachmentsLoaded.value = false
+      }
+    } finally {
+      if (resumeFetchPromise === request) resumeFetchPromise = null
+    }
+  })()
+  resumeFetchPromise = request
+  return request
+}
+
 export function useJobTrackerStore() {
-  return { user, data, applications, events, initialized, loading, error, readOnly, mailInbox, pendingMailCount, refreshMailInbox, newApplicationRequest, requestNewApplication, applicationDetailRequest, requestApplicationDetail, setUser, initialize, refresh, login, register, logout }
+  return { user, data, applications, events, initialized, loading, error, readOnly, mailInbox, pendingMailCount, refreshMailInbox, resumeAttachments, resumeAttachmentsLoaded, latestResumeAttachment, refreshResumeAttachments, setResumeAttachments, newApplicationRequest, requestNewApplication, applicationDetailRequest, requestApplicationDetail, setUser, initialize, refresh, login, register, logout }
 }

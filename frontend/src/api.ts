@@ -23,7 +23,7 @@ export function setUnauthorizedHandler(handler: (() => void) | null) {
 
 export async function api<T>(url: string, init: ApiRequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers)
-  if (init.body && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json')
+  if (init.body && !(init.body instanceof FormData) && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json')
   const { response, body } = await jsonFetch<Record<string, unknown>>(url, { cache: 'no-store', credentials: 'same-origin', ...init, headers })
   if (!response.ok) {
     if (response.status === 401 && !url.startsWith('/api/poc/auth/')) {

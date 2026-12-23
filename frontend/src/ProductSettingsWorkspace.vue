@@ -14,7 +14,7 @@ type SectionMeta = { id: SectionId; label: string; icon: string; title: string; 
 
 const sections: SectionMeta[] = [
   { id: 'center', label: '个人中心', icon: 'user', title: '个人中心', subtitle: '管理头像、显示昵称与账户安全设置。' },
-  { id: 'resume', label: '我的简历', icon: 'file-text', title: '我的简历', subtitle: '维护教育、实习与项目经历，供 AI 面试考点汇总参考。' },
+  { id: 'resume', label: '我的简历', icon: 'file-text', title: '我的简历', subtitle: '上传多版本简历附件（支持拖动排序自动编号），并维护结构化经历供 AI 面试考点汇总参考。' },
   { id: 'ai', label: '大模型 API', icon: 'sparkles', title: '大模型 API', subtitle: '配置 OpenAI 兼容接口，用于邮件解析、排期建议与考点汇总。' },
   { id: 'mail', label: '邮件配置', icon: 'mail', title: '邮件配置', subtitle: '通过 IMAP 客户端授权码接入邮箱，自动同步招聘邮件。' },
   { id: 'mcp', label: 'MCP 访问', icon: 'key', title: 'MCP 访问', subtitle: '创建和管理个人访问令牌，供本地 AI 工具读取或更新求职进度。' },

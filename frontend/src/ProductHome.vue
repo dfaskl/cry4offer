@@ -8,6 +8,7 @@ import { confirmDialog } from './modalDialogs'
 import HomeScheduleCat from './HomeScheduleCat.vue'
 import WorkspaceSkeleton from './WorkspaceSkeleton.vue'
 import GroupHubModal, { type GroupOverview } from './GroupHubModal.vue'
+import ResumeAttachmentsCard from './ResumeAttachmentsCard.vue'
 
 type Page = 'applications' | 'calendar' | 'mail' | 'stats'
 type TimelineEntry = { id: string; label: string; date: string; start: string; end: string; status: 'normal' | 'tight' | 'conflict'; flexible: boolean; showWindow: boolean; windowStart?: string; windowEnd?: string }
@@ -1113,6 +1114,8 @@ onUnmounted(() => {
 
       <p v-else class="confirmation-empty">目前没有超过 3 周未更新的面试记录。</p>
     </section>
+
+    <ResumeAttachmentsCard compact />
   </div>
 
   <section v-else-if="store.initialized.value" class="card sign-in-card">

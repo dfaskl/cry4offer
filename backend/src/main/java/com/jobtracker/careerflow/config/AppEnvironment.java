@@ -26,6 +26,10 @@ public final class AppEnvironment {
         return first(environment, "BEAD_RELEASES_DIR");
     }
 
+    public static String resumeAttachmentsDir(Environment environment) {
+        return first(environment, "RESUME_ATTACHMENTS_DIR");
+    }
+
     public static boolean persistentSessionsEnabled(Environment environment) {
         return flag(environment, true, "PERSISTENT_SESSION_ENABLED", "POC_PERSISTENT_SESSION_ENABLED");
     }

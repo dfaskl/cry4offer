@@ -97,8 +97,19 @@ public class ApplicationService {
     }
 
     public Mutation create(String email, ApplicationInput input, EventInput schedule) throws Exception {
-        return mutate(email, "poc-application-create", json -> {
-            Mutation application = mutator.create(json, input);
+        return mutateWithUser(email, "poc-application-create", (connection, userId, json) -> {
+            ApplicationInput effectiveInput = input;
+            if (effectiveInput != null && effectiveInput.resumeVersionId() == null) {
+                String latestResumeId = findLatestResumeVersionId(connection, userId);
+                if (!latestResumeId.isEmpty()) {
+                    effectiveInput = new ApplicationInput(
+                        effectiveInput.company(), effectiveInput.position(), effectiveInput.city(),
+                        effectiveInput.channel(), effectiveInput.appliedDate(), effectiveInput.stage(),
+                        effectiveInput.status(), effectiveInput.notes(), latestResumeId
+                    );
+                }
+            }
+            Mutation application = mutator.create(json, effectiveInput);
             if (schedule == null) return application;
             EventInput linkedSchedule = new EventInput(
                 application.application().id(), schedule.type(), schedule.title(), schedule.startsAt(),
@@ -123,11 +134,15 @@ public class ApplicationService {
     }
 
     private Mutation mutate(String email, String reason, DocumentChange change) throws Exception {
+        return mutateWithUser(email, reason, (connection, userId, json) -> change.apply(json));
+    }
+
+    private Mutation mutateWithUser(String email, String reason, UserDocumentChange change) throws Exception {
         try (Connection connection = openConnection()) {
             connection.setAutoCommit(false);
             try {
                 UserDocument current = lockUserDocument(connection, email);
-                Mutation mutation = change.apply(current.json());
+                Mutation mutation = change.apply(connection, current.userId(), current.json());
                 insertBackup(connection, current.userId(), current.json(), reason);
                 updateDocument(connection, current.userId(), mutation.documentJson());
                 pruneBackups(connection, current.userId());
@@ -137,6 +152,19 @@ public class ApplicationService {
                 connection.rollback();
                 throw exception;
             }
+        }
+    }
+
+    private String findLatestResumeVersionId(Connection connection, long userId) {
+        try (PreparedStatement statement = connection.prepareStatement(
+            "SELECT id FROM resume_attachments WHERE user_id=? ORDER BY version_number DESC, created_at DESC LIMIT 1"
+        )) {
+            statement.setLong(1, userId);
+            try (ResultSet rows = statement.executeQuery()) {
+                return rows.next() ? rows.getString(1) : "";
+            }
+        } catch (Exception ignored) {
+            return "";
         }
     }
 
@@ -222,6 +250,7 @@ public class ApplicationService {
                 text(item, "id", 160), text(item, "company", 240), text(item, "position", 240),
                 text(item, "city", 160), text(item, "channel", 120), text(item, "appliedDate", 40),
                 text(item, "stage", 80), text(item, "status", 80), text(item, "notes", 4_000),
+                text(item, "resumeVersionId", 120),
                 text(item, "createdAt", 80), text(item, "updatedAt", 80)
             ));
         }
@@ -256,6 +285,11 @@ public class ApplicationService {
     @FunctionalInterface
     private interface DocumentChange {
         Mutation apply(String json) throws Exception;
+    }
+
+    @FunctionalInterface
+    private interface UserDocumentChange {
+        Mutation apply(Connection connection, long userId, String json) throws Exception;
     }
 
     private record UserDocument(long userId, String json) {}

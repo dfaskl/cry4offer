@@ -72,9 +72,10 @@ public class ApplicationDocumentMutator {
 
         String oldStage = text(previous, "stage");
         String oldStatus = text(previous, "status");
+        String previousResumeVersionId = text(previous, "resumeVersionId");
         ObjectNode updated = previous.deepCopy();
         ApplicationInput clean = validate(input);
-        applyFields(updated, clean);
+        applyFields(updated, clean, previousResumeVersionId);
         if (!oldStage.equals(clean.stage()) || !oldStatus.equals(clean.status())) {
             updated.remove("stageSource");
             if ("Offer".equals(clean.stage()) || "已通过".equals(clean.status())) {
@@ -196,10 +197,15 @@ public class ApplicationDocumentMutator {
         if (status.isEmpty()) status = "等待结果";
         if (!STATUSES.contains(status)) throw new ValidationException("投递状态不受支持");
         String notes = optional(input.notes(), 4_000);
-        return new ApplicationInput(company, position, city, channel, appliedDate, stage, status, notes);
+        String resumeVersionId = input.resumeVersionId() == null ? null : optional(input.resumeVersionId(), 120);
+        return new ApplicationInput(company, position, city, channel, appliedDate, stage, status, notes, resumeVersionId);
     }
 
     private void applyFields(ObjectNode application, ApplicationInput input) {
+        applyFields(application, input, "");
+    }
+
+    private void applyFields(ObjectNode application, ApplicationInput input, String fallbackResumeVersionId) {
         application.put("company", input.company());
         application.put("position", input.position());
         application.put("city", input.city());
@@ -208,6 +214,11 @@ public class ApplicationDocumentMutator {
         application.put("stage", input.stage());
         application.put("status", input.status());
         application.put("notes", input.notes());
+        String resolvedResume = input.resumeVersionId() != null
+            ? input.resumeVersionId()
+            : (fallbackResumeVersionId == null ? "" : fallbackResumeVersionId);
+        if (resolvedResume.isEmpty()) application.remove("resumeVersionId");
+        else application.put("resumeVersionId", resolvedResume);
         application.remove("jobDescription");
     }
 
@@ -235,6 +246,7 @@ public class ApplicationDocumentMutator {
             text(application, "stage"),
             text(application, "status"),
             text(application, "notes"),
+            text(application, "resumeVersionId"),
             text(application, "createdAt"),
             text(application, "updatedAt")
         );
@@ -296,8 +308,22 @@ public class ApplicationDocumentMutator {
         String appliedDate,
         String stage,
         String status,
-        String notes
-    ) {}
+        String notes,
+        String resumeVersionId
+    ) {
+        public ApplicationInput(
+            String company,
+            String position,
+            String city,
+            String channel,
+            String appliedDate,
+            String stage,
+            String status,
+            String notes
+        ) {
+            this(company, position, city, channel, appliedDate, stage, status, notes, null);
+        }
+    }
 
     public record ApplicationView(
         String id,
@@ -309,9 +335,26 @@ public class ApplicationDocumentMutator {
         String stage,
         String status,
         String notes,
+        String resumeVersionId,
         String createdAt,
         String updatedAt
-    ) {}
+    ) {
+        public ApplicationView(
+            String id,
+            String company,
+            String position,
+            String city,
+            String channel,
+            String appliedDate,
+            String stage,
+            String status,
+            String notes,
+            String createdAt,
+            String updatedAt
+        ) {
+            this(id, company, position, city, channel, appliedDate, stage, status, notes, "", createdAt, updatedAt);
+        }
+    }
 
     public record Mutation(String documentJson, ApplicationView application, int total) {}
 

@@ -4,6 +4,7 @@ import AppIcon from './AppIcon.vue'
 import { api } from './api'
 import { confirmDialog } from './modalDialogs'
 import { useJobTrackerStore } from './jobTrackerStore'
+import ResumeAttachmentsCard from './ResumeAttachmentsCard.vue'
 
 type Internship = { company: string; role: string; description: string; coreWork: string }
 type Project = { name: string; description: string; coreWork: string }
@@ -92,6 +93,8 @@ async function save() {
 
 <template>
   <div id="resume-settings" class="card resume-settings">
+    <ResumeAttachmentsCard />
+
     <div class="resume-head">
       <p class="intro">只在你主动汇总面试考点时作为上下文发送给 AI，帮助生成更贴合你背景的准备建议。</p>
       <button v-if="hasSavedResume && !editing" type="button" class="secondary" @click="startEditing">

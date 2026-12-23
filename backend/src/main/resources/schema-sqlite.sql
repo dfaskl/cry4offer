@@ -163,3 +163,15 @@ CREATE TABLE IF NOT EXISTS user_config_reminders (
   acknowledged_at INTEGER
 );
 CREATE INDEX IF NOT EXISTS user_config_reminders_user_ack_idx ON user_config_reminders(user_id, acknowledged_at);
+
+CREATE TABLE IF NOT EXISTS resume_attachments (
+  id TEXT PRIMARY KEY,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  version_number INTEGER NOT NULL,
+  original_filename TEXT NOT NULL,
+  stored_filename TEXT NOT NULL,
+  content_type TEXT NOT NULL DEFAULT 'application/octet-stream',
+  file_size INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL DEFAULT (CAST(strftime('%s','now') AS INTEGER) * 1000)
+);
+CREATE INDEX IF NOT EXISTS resume_attachments_user_ver_idx ON resume_attachments(user_id, version_number);
