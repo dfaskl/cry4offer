@@ -328,6 +328,49 @@
   zoom: var(--resume-fit-scale, 1);
 }
 
+/* Visual side-by-side diff highlights (screen preview only, zero layout reflow, never printed) */
+.asu-resume-host [data-diff-state="modified"] {
+  border-radius: 2px;
+  box-shadow: -4px 0 0 0 rgba(217, 119, 6, 0.72);
+  background: rgba(254, 243, 199, 0.28);
+}
+
+.asu-resume-host.asu-diff-left [data-diff-state="modified"] {
+  box-shadow: -4px 0 0 0 rgba(220, 38, 38, 0.72);
+  background: rgba(254, 226, 226, 0.34);
+}
+
+.asu-resume-host.asu-diff-right [data-diff-state="modified"] {
+  box-shadow: -4px 0 0 0 rgba(22, 163, 74, 0.78);
+  background: rgba(220, 252, 231, 0.4);
+}
+
+.asu-resume-host [data-diff-state="removed"] {
+  border-radius: 2px;
+  box-shadow: -4px 0 0 0 rgba(220, 38, 38, 0.88);
+  background: rgba(254, 202, 202, 0.46);
+}
+
+.asu-resume-host [data-diff-state="added"] {
+  border-radius: 2px;
+  box-shadow: -4px 0 0 0 rgba(22, 163, 74, 0.88);
+  background: rgba(187, 247, 208, 0.5);
+}
+
+.asu-resume-host mark.asu-diff-del {
+  background: rgba(248, 113, 113, 0.34);
+  color: #7f1d1d;
+  border-radius: 2px;
+  text-decoration: underline wavy rgba(220, 38, 38, 0.55);
+  text-underline-offset: 2px;
+}
+
+.asu-resume-host mark.asu-diff-add {
+  background: rgba(74, 222, 128, 0.38);
+  color: #14532d;
+  border-radius: 2px;
+}
+
 /* Hidden print portal container (hidden on screen, sole content on print) */
 .asu-print-portal {
   display: none;

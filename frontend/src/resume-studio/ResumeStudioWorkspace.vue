@@ -915,40 +915,41 @@ onBeforeUnmount(() => {
 }
 
 .rs-base-badge {
-  padding: 2px 8px;
+  padding: 2px 9px;
   border-radius: 999px;
   font-size: 11.5px;
   font-weight: 500;
-  border: 1px solid var(--color-border);
+  border: 1px solid var(--color-border-strong, var(--color-border));
   color: var(--color-muted-foreground);
-  background: var(--color-secondary);
+  background: var(--color-surface-subtle);
 }
 
 .rs-jd-badge {
-  padding: 2px 8px;
+  padding: 2px 9px;
   border-radius: 999px;
   font-size: 11.5px;
   font-weight: 600;
 }
 
 .rs-jd-badge.good {
-  color: #15803d;
-  background: color-mix(in srgb, #22c55e 14%, transparent);
+  color: var(--color-success);
+  background: var(--tint-offer);
 }
 
 .rs-jd-badge.mid {
-  color: #b45309;
-  background: color-mix(in srgb, #f59e0b 15%, transparent);
+  color: var(--color-warning);
+  background: var(--tint-assessment);
 }
 
 .rs-jd-badge.low {
-  color: #b91c1c;
-  background: color-mix(in srgb, #ef4444 12%, transparent);
+  color: var(--color-destructive);
+  background: var(--tint-stopped);
 }
 
 .rs-jd-badge.muted {
   color: var(--color-muted-foreground);
-  background: var(--color-secondary);
+  background: var(--color-surface-subtle);
+  border: 1px solid var(--color-border);
   font-weight: 500;
 }
 
@@ -1031,13 +1032,13 @@ onBeforeUnmount(() => {
 }
 
 .rs-btn:hover {
-  background: var(--color-secondary);
+  background: var(--color-surface-hover);
 }
 
 .rs-btn.primary {
   background: var(--color-primary);
   border-color: var(--color-primary);
-  color: var(--color-primary-foreground, #ffffff);
+  color: var(--color-on-primary, #ffffff);
 }
 
 .rs-btn.primary:hover {
@@ -1046,22 +1047,28 @@ onBeforeUnmount(() => {
 
 .rs-btn.primary-soft {
   border-color: color-mix(in srgb, var(--color-primary) 35%, var(--color-border));
-  background: color-mix(in srgb, var(--color-primary) 10%, var(--color-card));
+  background: color-mix(in srgb, var(--color-primary) 12%, var(--color-card));
   color: var(--color-primary);
 }
 
 .rs-btn.primary-soft:hover {
-  background: color-mix(in srgb, var(--color-primary) 18%, var(--color-card));
+  background: color-mix(in srgb, var(--color-primary) 20%, var(--color-card));
 }
 
 .rs-btn.subtle {
-  background: var(--color-secondary);
+  background: var(--color-surface-subtle);
+  border-color: var(--color-border-strong, var(--color-border));
+  color: var(--color-foreground);
+}
+
+.rs-btn.subtle:hover {
+  background: var(--color-surface-hover);
 }
 
 .rs-btn.danger:hover {
-  border-color: color-mix(in srgb, #ef4444 45%, var(--color-border));
-  background: color-mix(in srgb, #ef4444 10%, var(--color-card));
-  color: #dc2626;
+  border-color: color-mix(in srgb, var(--color-destructive) 45%, var(--color-border));
+  background: var(--tint-stopped);
+  color: var(--color-destructive);
 }
 
 .rs-btn:disabled {
@@ -1083,7 +1090,7 @@ onBeforeUnmount(() => {
 }
 
 .rs-icon-btn:hover {
-  background: var(--color-secondary);
+  background: var(--color-surface-hover);
   color: var(--color-foreground);
 }
 

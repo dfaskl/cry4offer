@@ -5,6 +5,7 @@ import BaseSelect from '../BaseSelect.vue'
 import { confirmDialog } from '../modalDialogs'
 import { useJobTrackerStore } from '../jobTrackerStore'
 import { BUILTIN_RESUME_TEMPLATES, findBuiltinTemplate, type ResumeTemplate } from './builtinTemplates'
+import { buildSideBySideVisualDiff } from './diffHighlighter'
 import { analyzeJdMatch, buildTailorPrompt, computeResumeTextDiff } from './jdMatcher'
 import {
   broadcastResumeStudioUpdated,
@@ -25,6 +26,7 @@ const activeTemplateId = ref('')
 
 // Right pane view mode
 const rightTab = ref<'preview' | 'html' | 'diff'>('preview')
+const highlightDiff = ref(true)
 const diffOnlyChanges = ref(false)
 const jdDrawerOpen = ref(false)
 const syncScroll = ref(true)
@@ -70,6 +72,7 @@ let bannerTimer: number | undefined
 const leftViewportRef = ref<HTMLElement | null>(null)
 const rightViewportRef = ref<HTMLElement | null>(null)
 const rightSheetRef = ref<HTMLElement | null>(null)
+const rightHighlightSheetRef = ref<HTMLElement | null>(null)
 const a4RulerRef = ref<HTMLElement | null>(null)
 const photoInputRef = ref<HTMLInputElement | null>(null)
 
@@ -115,6 +118,14 @@ const jdReport = computed(() => analyzeJdMatch(draftJdText.value, currentHtml.va
 
 const templateVsCustomDiff = computed(() =>
   computeResumeTextDiff(sourceTemplate.value.sheetHtml, currentHtml.value || sourceTemplate.value.sheetHtml)
+)
+
+const visualDiff = computed(() =>
+  buildSideBySideVisualDiff(sourceTemplate.value.sheetHtml, currentHtml.value || sourceTemplate.value.sheetHtml)
+)
+
+const leftDisplayHtml = computed(() =>
+  activeVersion.value && highlightDiff.value ? visualDiff.value.leftHtml : sourceTemplate.value.sheetHtml
 )
 
 const visibleDiffLines = computed(() =>
@@ -432,12 +443,20 @@ function handleRedo() {
 }
 
 function execBold() {
+  if (highlightDiff.value) {
+    flashBanner('当前处于 Diff 高亮对照模式，请先关闭「高亮 Diff」或双击右侧正文进入手动微调', true)
+    return
+  }
   rightSheetRef.value?.focus()
   document.execCommand('bold')
   handleSheetInput()
 }
 
 function wrapInlineCode() {
+  if (highlightDiff.value) {
+    flashBanner('当前处于 Diff 高亮对照模式，请先关闭「高亮 Diff」或双击右侧正文进入手动微调', true)
+    return
+  }
   const sel = window.getSelection()
   const el = rightSheetRef.value
   if (!sel || !sel.rangeCount || !el || !el.contains(sel.anchorNode)) {
@@ -466,6 +485,28 @@ function wrapInlineCode() {
   handleSheetInput()
 }
 
+function enterInlineEditFromDiff() {
+  if (!highlightDiff.value) return
+  highlightDiff.value = false
+  void nextTick(() => {
+    writeRightSheetDom(currentHtml.value)
+    attachMeasureObserver()
+    rightSheetRef.value?.focus()
+    flashBanner('已切换为手动微调模式，修改后可随时重新开启「高亮 Diff」核对改动')
+  })
+}
+
+function toggleHighlightDiff() {
+  highlightDiff.value = !highlightDiff.value
+  void nextTick(() => {
+    if (!highlightDiff.value && rightTab.value === 'preview') {
+      writeRightSheetDom(currentHtml.value)
+    }
+    attachMeasureObserver()
+    measureOverflow()
+  })
+}
+
 function handlePhotoFileChange(event: Event) {
   const input = event.target as HTMLInputElement
   const file = input.files?.[0]
@@ -488,8 +529,9 @@ function handlePhotoFileChange(event: Event) {
       ctx.fillRect(0, 0, canvas.width, canvas.height)
       ctx.drawImage(img, 0, 0, canvas.width, canvas.height)
       const compressed = canvas.toDataURL('image/jpeg', 0.88)
-      const el = rightSheetRef.value
-      const slot = el?.querySelector('.profile-photo-slot')
+      const tpl = document.createElement('template')
+      tpl.innerHTML = currentHtml.value
+      const slot = tpl.content.querySelector('.profile-photo-slot')
       if (!slot) {
         flashBanner('当前简历模板未找到证件照插槽', true)
         return
@@ -497,8 +539,11 @@ function handlePhotoFileChange(event: Event) {
       pushUndoSnapshot(currentHtml.value)
       slot.classList.add('has-photo')
       slot.innerHTML = `<img src="${compressed}" alt="证件照">`
-      currentHtml.value = el!.innerHTML
+      currentHtml.value = tpl.innerHTML
       htmlSourceInput.value = currentHtml.value
+      if (!highlightDiff.value && rightTab.value === 'preview') {
+        writeRightSheetDom(currentHtml.value)
+      }
       flashBanner('证件照已替换，记得点击顶部「保存」')
     }
     img.src = dataUrl
@@ -602,8 +647,12 @@ async function handleCopyTemplateHtml() {
 }
 
 // Overflow measurement & 1-page auto-fit
+function activeMeasuredRightSheet(): HTMLElement | null {
+  return highlightDiff.value ? rightHighlightSheetRef.value : rightSheetRef.value
+}
+
 function measureOverflow() {
-  const sheet = rightSheetRef.value
+  const sheet = activeMeasuredRightSheet()
   const ruler = a4RulerRef.value
   if (!sheet) return
   if (ruler && ruler.offsetHeight > 400) {
@@ -710,9 +759,10 @@ function handlePaneScroll(source: 'left' | 'right') {
 
 function attachMeasureObserver() {
   measureObserver?.disconnect()
-  if (rightSheetRef.value && typeof ResizeObserver !== 'undefined') {
+  const target = activeMeasuredRightSheet()
+  if (target && typeof ResizeObserver !== 'undefined') {
     measureObserver = new ResizeObserver(() => measureOverflow())
-    measureObserver.observe(rightSheetRef.value)
+    measureObserver.observe(target)
   }
 }
 
@@ -796,6 +846,21 @@ onBeforeUnmount(() => {
       </div>
 
       <div class="re-header-right">
+        <button
+          v-if="activeVersion"
+          type="button"
+          class="re-btn diff-toggle"
+          :class="{ active: highlightDiff }"
+          title="在左右两张 A4 简历上直接高亮标注修改差异（红=母版原文，绿=自定义改动，白=未改动）"
+          @click="toggleHighlightDiff"
+        >
+          <AppIcon name="eye" :size="14" />
+          <span>高亮两边 Diff</span>
+          <span class="re-mini-score" :class="{ changed: visualDiff.stats.totalChanges > 0 }">
+            {{ visualDiff.stats.totalChanges > 0 ? `改 ${visualDiff.stats.totalChanges} 处` : '无差异' }}
+          </span>
+        </button>
+
         <button
           v-if="activeVersion"
           type="button"
@@ -957,6 +1022,7 @@ onBeforeUnmount(() => {
             <span class="re-side-badge template">左侧 · 母版（只读）</span>
             <strong>{{ sourceTemplate.name }}</strong>
             <span class="re-muted-text">{{ sourceTemplate.category }}</span>
+            <span v-if="activeVersion && highlightDiff" class="re-legend-chip del">红底 = 母版原文 / 白底 = 未改</span>
           </div>
           <div class="re-pane-tools">
             <button type="button" class="re-mini-btn" title="复制母版 HTML" @click="handleCopyTemplateHtml">
@@ -985,8 +1051,8 @@ onBeforeUnmount(() => {
                 transformOrigin: 'top left',
               }"
             >
-              <div class="asu-resume-host asu-readonly">
-                <div class="sheet" v-html="sourceTemplate.sheetHtml"></div>
+              <div class="asu-resume-host asu-readonly" :class="{ 'asu-diff-left': activeVersion && highlightDiff }">
+                <div class="sheet" v-html="leftDisplayHtml"></div>
               </div>
             </div>
           </div>
@@ -1073,6 +1139,9 @@ onBeforeUnmount(() => {
             </div>
 
             <div v-if="rightTab === 'preview'" class="re-pane-tools">
+              <span v-if="highlightDiff" class="re-legend-chip add" title="双击右侧简历正文可临时关闭高亮并直接微调文字">
+                绿底 = 自定义改动（双击微调）
+              </span>
               <button type="button" class="re-mini-btn" title="加粗选中文字" @click="execBold">
                 <AppIcon name="bold" :size="13" />
               </button>
@@ -1127,7 +1196,21 @@ onBeforeUnmount(() => {
                   transformOrigin: 'top left',
                 }"
               >
-                <div class="asu-resume-host">
+                <div
+                  v-if="highlightDiff"
+                  class="asu-resume-host asu-diff-right"
+                >
+                  <div
+                    ref="rightHighlightSheetRef"
+                    class="sheet"
+                    v-bind="sheetFitAttrs"
+                    :style="sheetFitStyle"
+                    v-html="visualDiff.rightHtml"
+                    @dblclick="enterInlineEditFromDiff"
+                    @click="handleSheetClick"
+                  ></div>
+                </div>
+                <div v-else class="asu-resume-host">
                   <div
                     ref="rightSheetRef"
                     class="sheet"
@@ -1250,7 +1333,7 @@ onBeforeUnmount(() => {
 }
 
 .re-brand-link:hover {
-  background: var(--color-secondary);
+  background: var(--color-surface-hover);
 }
 
 .re-divider {
@@ -1290,12 +1373,14 @@ onBeforeUnmount(() => {
   border-radius: 999px;
   font-size: 11.5px;
   color: var(--color-muted-foreground);
-  background: var(--color-secondary);
+  background: var(--color-surface-subtle);
+  border: 1px solid var(--color-border);
 }
 
 .re-dirty-pill.dirty {
-  color: #b45309;
-  background: color-mix(in srgb, #f59e0b 16%, transparent);
+  color: var(--color-warning);
+  background: var(--tint-assessment);
+  border-color: color-mix(in srgb, var(--color-warning) 35%, transparent);
   font-weight: 600;
 }
 
@@ -1311,13 +1396,13 @@ onBeforeUnmount(() => {
 }
 
 .re-overflow-pill.ok {
-  color: #15803d;
-  background: color-mix(in srgb, #22c55e 14%, transparent);
+  color: var(--color-success);
+  background: var(--tint-offer);
 }
 
 .re-overflow-pill.overflow {
-  color: #dc2626;
-  background: color-mix(in srgb, #ef4444 14%, transparent);
+  color: var(--color-destructive);
+  background: var(--tint-stopped);
 }
 
 .re-overflow-pill .dot {
@@ -1382,13 +1467,13 @@ onBeforeUnmount(() => {
 }
 
 .re-btn:hover {
-  background: var(--color-secondary);
+  background: var(--color-surface-hover);
 }
 
 .re-btn.primary {
   background: var(--color-primary);
   border-color: var(--color-primary);
-  color: var(--color-primary-foreground, #ffffff);
+  color: var(--color-on-primary, #ffffff);
 }
 
 .re-btn.primary:hover {
@@ -1399,6 +1484,12 @@ onBeforeUnmount(() => {
   border-color: var(--color-primary);
   background: color-mix(in srgb, var(--color-primary) 13%, var(--color-card));
   color: var(--color-primary);
+}
+
+.re-btn.diff-toggle.active {
+  border-color: color-mix(in srgb, var(--color-success) 55%, var(--color-border));
+  background: var(--tint-offer);
+  color: var(--color-success);
 }
 
 .re-btn.full {
@@ -1414,8 +1505,8 @@ onBeforeUnmount(() => {
   padding: 1px 6px;
   border-radius: 999px;
   font-size: 11px;
-  background: color-mix(in srgb, var(--color-primary) 18%, transparent);
-  color: var(--color-primary);
+  background: color-mix(in srgb, currentColor 14%, transparent);
+  color: inherit;
 }
 
 .re-banner {
@@ -1552,13 +1643,14 @@ onBeforeUnmount(() => {
 }
 
 .re-kw.hit {
-  color: #15803d;
-  background: color-mix(in srgb, #22c55e 14%, transparent);
+  color: var(--color-success);
+  background: var(--tint-offer);
 }
 
 .re-kw.miss {
   color: var(--color-muted-foreground);
-  background: var(--color-secondary);
+  background: var(--color-surface-subtle);
+  border: 1px solid var(--color-border);
 }
 
 .re-prompt-actions,
@@ -1621,13 +1713,31 @@ onBeforeUnmount(() => {
 }
 
 .re-side-badge.template {
-  color: #475569;
-  background: color-mix(in srgb, #64748b 16%, transparent);
+  color: var(--color-foreground);
+  background: var(--color-surface-subtle);
+  border: 1px solid var(--color-border-strong, var(--color-border));
 }
 
 .re-side-badge.custom {
   color: var(--color-primary);
   background: color-mix(in srgb, var(--color-primary) 15%, transparent);
+}
+
+.re-legend-chip {
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.re-legend-chip.del {
+  color: var(--color-destructive);
+  background: var(--tint-stopped);
+}
+
+.re-legend-chip.add {
+  color: var(--color-success);
+  background: var(--tint-offer);
 }
 
 .re-muted-text {
@@ -1658,18 +1768,18 @@ onBeforeUnmount(() => {
 }
 
 .re-mini-btn:hover {
-  background: var(--color-secondary);
+  background: var(--color-surface-hover);
 }
 
 .re-mini-btn.primary {
   background: var(--color-primary);
   border-color: var(--color-primary);
-  color: var(--color-primary-foreground, #ffffff);
+  color: var(--color-on-primary, #ffffff);
 }
 
 .re-mini-btn.danger:hover {
-  color: #dc2626;
-  border-color: color-mix(in srgb, #ef4444 40%, var(--color-border));
+  color: var(--color-destructive);
+  border-color: color-mix(in srgb, var(--color-destructive) 40%, var(--color-border));
 }
 
 .re-mini-btn:disabled {
@@ -1682,8 +1792,8 @@ onBeforeUnmount(() => {
   align-items: center;
   padding: 2px;
   border-radius: 8px;
-  background: var(--color-secondary);
-  border: 1px solid var(--color-border);
+  background: var(--color-surface-subtle);
+  border: 1px solid var(--color-border-strong, var(--color-border));
 }
 
 .re-tab-switch button {
@@ -1701,10 +1811,15 @@ onBeforeUnmount(() => {
   cursor: pointer;
 }
 
+.re-tab-switch button:hover:not(.active) {
+  color: var(--color-foreground);
+  background: var(--color-surface-hover);
+}
+
 .re-tab-switch button.active {
   background: var(--color-card);
   color: var(--color-foreground);
-  box-shadow: var(--shadow-xs);
+  box-shadow: var(--shadow-sm);
 }
 
 .re-diff-count {
@@ -1717,7 +1832,7 @@ onBeforeUnmount(() => {
   min-height: 0;
   overflow: auto;
   padding: 18px;
-  background: color-mix(in srgb, var(--color-secondary) 72%, var(--color-background));
+  background: var(--color-background);
 }
 
 .re-sheet-stage {
@@ -1787,7 +1902,7 @@ onBeforeUnmount(() => {
 }
 
 .re-diff-same {
-  color: #15803d;
+  color: var(--color-success);
   font-weight: 600;
 }
 
