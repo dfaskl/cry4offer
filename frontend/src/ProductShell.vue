@@ -8,7 +8,7 @@ import { findUnlinkedOfferApplications, type OfferRecord } from './offerCalculat
 import { useJobTrackerStore } from './jobTrackerStore'
 import { api } from './api'
 
-type Page = 'home' | 'applications' | 'calendar' | 'mail' | 'stats' | 'interview-summary' | 'offers' | 'profile' | 'admin' | 'guide'
+type Page = 'home' | 'applications' | 'calendar' | 'mail' | 'stats' | 'interview-summary' | 'offers' | 'resume-studio' | 'profile' | 'admin' | 'guide'
 
 const pages: { id: Page; label: string; icon: string }[] = [
   { id: 'home', label: '首页', icon: 'home' },
@@ -18,6 +18,7 @@ const pages: { id: Page; label: string; icon: string }[] = [
   { id: 'stats', label: '统计', icon: 'stats' },
   { id: 'interview-summary', label: '面试总结', icon: 'file-text' },
   { id: 'offers', label: 'Offer 对比', icon: 'award' },
+  { id: 'resume-studio', label: '简历工作台', icon: 'book-open' },
   { id: 'admin', label: '管理员', icon: 'shield' },
 ]
 
@@ -29,6 +30,7 @@ const pageComponents: Record<Page, Component> = {
   stats: defineAsyncComponent(() => import('./ProductAnalytics.vue')),
   'interview-summary': defineAsyncComponent(() => import('./ProductInterviewSummary.vue')),
   offers: defineAsyncComponent(() => import('./ProductOfferComparison.vue')),
+  'resume-studio': defineAsyncComponent(() => import('./resume-studio/ResumeStudioWorkspace.vue')),
   profile: defineAsyncComponent(() => import('./ProductSettingsWorkspace.vue')),
   admin: defineAsyncComponent(() => import('./AdminDashboard.vue')),
   guide: defineAsyncComponent(() => import('./UserGuide.vue')),
@@ -513,7 +515,8 @@ onBeforeUnmount(() => {
         'profile-page-shell': activePage === 'profile',
         'admin-page-shell': activePage === 'admin',
         'stats-page': activePage === 'stats',
-        'interview-summary-page': activePage === 'interview-summary'
+        'interview-summary-page': activePage === 'interview-summary',
+        'resume-studio-page': activePage === 'resume-studio'
       }"
     >
       <header v-show="activePage === 'applications'" class="topbar">
@@ -535,7 +538,8 @@ onBeforeUnmount(() => {
           'admin-content': activePage === 'admin',
           'stats-content': activePage === 'stats',
           'guide-content-shell': activePage === 'guide',
-          'interview-summary-content': activePage === 'interview-summary'
+          'interview-summary-content': activePage === 'interview-summary',
+          'resume-studio-content': activePage === 'resume-studio'
         }"
       >
         <KeepAlive :max="8">
@@ -793,6 +797,19 @@ nav button.active:hover { background: transparent; }
     radial-gradient(ellipse 52% 40% at 14% 12%, var(--ambient-glow-2), transparent 65%),
     radial-gradient(ellipse 46% 36% at 54% 96%, var(--ambient-glow-3), transparent 70%);
   background-attachment: fixed;
+}
+
+.product-main.resume-studio-page {
+  height: 100dvh;
+  padding: 0;
+  overflow: hidden;
+}
+.page-content.resume-studio-content {
+  width: 100%;
+  max-width: none;
+  height: 100%;
+  padding: 0;
+  overflow: hidden;
 }
 
 .topbar {
@@ -1059,6 +1076,16 @@ nav button.active:hover { background: transparent; }
     min-height: 100dvh;
     margin-left: 0;
     padding: 68px var(--workspace-gutter) calc(84px + env(safe-area-inset-bottom));
+    overflow: visible;
+  }
+
+  .product-main.resume-studio-page {
+    height: auto;
+    overflow: visible;
+    padding: 0;
+  }
+  .page-content.resume-studio-content {
+    height: auto;
     overflow: visible;
   }
 

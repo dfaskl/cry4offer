@@ -1,0 +1,386 @@
+/* Scoped ASu A4 resume styling + exact 1-page print rules.
+   Strictly isolated under .asu-resume-host to stay immune to Cry4Offer light/dark theme tokens. */
+
+.asu-resume-host {
+  --asu-blue: #2458b8;
+  --asu-text: #151515;
+  --asu-muted: #596273;
+  --asu-band: #f2f3f5;
+  color: var(--asu-text);
+  font-family: "Times New Roman", "Microsoft YaHei", sans-serif;
+  font-size: 9.2pt;
+  line-height: 1.38;
+  text-align: left;
+  letter-spacing: normal;
+  -webkit-font-smoothing: antialiased;
+}
+
+.asu-resume-host *,
+.asu-resume-host *::before,
+.asu-resume-host *::after {
+  box-sizing: border-box;
+}
+
+.asu-resume-host .sheet {
+  width: 210mm;
+  min-height: 297mm;
+  padding: 6mm 9.5mm 6mm;
+  margin: 0 auto;
+  background: #ffffff;
+  color: var(--asu-text);
+  box-shadow: 0 10px 32px rgba(15, 23, 42, 0.16), 0 2px 8px rgba(15, 23, 42, 0.08);
+  position: relative;
+  border-radius: 2px;
+  font-family: "Times New Roman", "Microsoft YaHei", sans-serif;
+  font-size: 9.2pt;
+  line-height: 1.38;
+}
+
+.asu-resume-host .sheet[contenteditable="true"]:focus {
+  outline: 2px solid #b7caf3;
+  outline-offset: 2px;
+}
+
+.asu-resume-host h1 {
+  margin: 0 0 3px;
+  font-family: "Microsoft YaHei", "Arial", sans-serif;
+  font-size: 19.5pt;
+  line-height: 1.08;
+  font-weight: 700;
+  color: var(--asu-text);
+}
+
+.asu-resume-host .header-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 22mm;
+  gap: 5mm;
+  align-items: start;
+}
+
+.asu-resume-host .profile-photo-slot {
+  position: relative;
+  width: 22mm;
+  height: 27mm;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  border: 1px dashed #a8adb7;
+  background: #fafafa;
+  color: #8b919c;
+  font: 9pt/1.2 Arial, sans-serif;
+  text-align: center;
+  cursor: pointer;
+}
+
+.asu-resume-host .profile-photo-slot.has-photo {
+  border-color: transparent;
+  background: transparent;
+}
+
+.asu-resume-host .profile-photo-slot:not(.has-photo):hover,
+.asu-resume-host .profile-photo-slot:not(.has-photo):focus-visible {
+  border-color: #2458b8;
+  outline: none;
+}
+
+.asu-resume-host .profile-photo-slot::after {
+  content: "点击上传";
+  position: absolute;
+  inset: auto 0 0;
+  padding: 4px 2px;
+  background: rgba(36, 88, 184, 0.88);
+  color: #ffffff;
+  font: 8pt/1.2 Arial, "Microsoft YaHei", sans-serif;
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+
+.asu-resume-host .profile-photo-slot:hover::after,
+.asu-resume-host .profile-photo-slot:focus-visible::after {
+  opacity: 1;
+}
+
+.asu-resume-host .profile-photo-slot.has-photo::after {
+  content: "点击替换";
+}
+
+.asu-resume-host .photo-placeholder {
+  pointer-events: none;
+}
+
+.asu-resume-host .profile-photo-slot img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center top;
+  border-radius: 2px;
+}
+
+.asu-resume-host .meta-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin: 1.5px 0;
+  font-size: 9.2pt;
+  line-height: 1.4;
+  white-space: nowrap;
+  color: var(--asu-text);
+}
+
+.asu-resume-host .meta-icon {
+  width: 13px;
+  height: 13px;
+  object-fit: contain;
+  flex: 0 0 auto;
+}
+
+.asu-resume-host .meta-row strong {
+  font-weight: 700;
+}
+
+.asu-resume-host .separator {
+  color: #2d2d2d;
+  padding: 0 5px;
+}
+
+.asu-resume-host a {
+  color: var(--asu-blue);
+  text-decoration: underline;
+}
+
+.asu-resume-host .section {
+  margin-top: 6.5px;
+}
+
+.asu-resume-host .section-title {
+  margin: 0 0 3.5px;
+  padding-bottom: 1.5px;
+  border-bottom: 1.5px solid var(--asu-blue);
+  color: var(--asu-blue);
+  font-family: "Microsoft YaHei", "Arial", sans-serif;
+  font-size: 13pt;
+  line-height: 1.03;
+  font-weight: 700;
+  break-after: avoid;
+}
+
+.asu-resume-host .lead {
+  margin: 3px 0 4px;
+  color: #1d448f;
+  font-size: 10pt;
+  line-height: 1.35;
+  font-weight: 700;
+}
+
+.asu-resume-host .company {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 22px;
+  margin: 3.5px 0 2px;
+  padding: 2.5px 8px;
+  border-radius: 6px;
+  background: var(--asu-band);
+  page-break-inside: avoid;
+  break-inside: avoid;
+}
+
+.asu-resume-host .company-logo {
+  width: 17px;
+  height: 17px;
+  object-fit: contain;
+  flex: 0 0 auto;
+}
+
+.asu-resume-host .company-name {
+  flex: 1;
+  min-width: 0;
+  font-size: 9.7pt;
+  font-weight: 700;
+  color: var(--asu-text);
+}
+
+.asu-resume-host .company-meta {
+  color: #202020;
+  font-size: 8.7pt;
+  white-space: nowrap;
+}
+
+.asu-resume-host .education-name .education-major {
+  margin-left: 18px;
+}
+
+.asu-resume-host .project {
+  margin: 2px 0 3px;
+  page-break-inside: avoid;
+}
+
+.asu-resume-host .project-title {
+  margin: 2px 0 1.5px;
+  color: #244b9b;
+  font-size: 9.4pt;
+  line-height: 1.12;
+  font-weight: 700;
+  break-after: avoid;
+}
+
+.asu-resume-host ul {
+  margin: 1px 0 2px 15px;
+  padding: 0;
+  list-style-type: disc;
+}
+
+.asu-resume-host li {
+  margin: 1.7px 0;
+  break-inside: avoid;
+  color: var(--asu-text);
+}
+
+.asu-resume-host li::marker {
+  font-size: 0.8em;
+}
+
+.asu-resume-host .nested {
+  margin-left: 18px;
+}
+
+.asu-resume-host .nested::marker {
+  content: "○ ";
+}
+
+.asu-resume-host .nested-deep {
+  margin-left: 35px;
+}
+
+.asu-resume-host .nested-deep::marker {
+  content: "▪ ";
+}
+
+.asu-resume-host .code {
+  padding: 0 2px;
+  border-radius: 2px;
+  background: #eef0f3;
+  color: #151515;
+  font-family: "Cascadia Mono", Consolas, monospace;
+  font-size: 0.9em;
+}
+
+.asu-resume-host .skills-block {
+  line-height: 1.44;
+  color: var(--asu-text);
+}
+
+.asu-resume-host .muted {
+  color: var(--asu-muted);
+}
+
+.asu-resume-host .small {
+  font-size: 9pt;
+}
+
+.asu-resume-host strong {
+  font-weight: 700;
+  color: inherit;
+}
+
+.asu-resume-host em {
+  font-style: italic;
+}
+
+/* Auto-fit 1-page progressive adjustments */
+.asu-resume-host .sheet[data-fit-spacing="tight"] .section {
+  margin-top: 4.5px;
+}
+.asu-resume-host .sheet[data-fit-spacing="tight"] .section-title {
+  margin-bottom: 2px;
+  padding-bottom: 1px;
+}
+.asu-resume-host .sheet[data-fit-spacing="tight"] .company {
+  margin: 2.5px 0 1.5px;
+  padding-top: 2px;
+  padding-bottom: 2px;
+  min-height: 20px;
+}
+.asu-resume-host .sheet[data-fit-spacing="tight"] .project {
+  margin: 1.5px 0 2px;
+}
+.asu-resume-host .sheet[data-fit-spacing="tight"] li {
+  margin: 0.8px 0;
+}
+.asu-resume-host .sheet[data-fit-lh="tight"] {
+  line-height: 1.28;
+}
+.asu-resume-host .sheet[data-fit-lh="tight"] .skills-block {
+  line-height: 1.32;
+}
+.asu-resume-host .sheet[data-fit-scale] > * {
+  width: var(--resume-fit-width, 100%);
+  zoom: var(--resume-fit-scale, 1);
+}
+
+/* Hidden print portal container (hidden on screen, sole content on print) */
+.asu-print-portal {
+  display: none;
+}
+
+@page {
+  size: A4;
+  margin: 6mm 9.5mm 6mm;
+}
+
+@media print {
+  html,
+  body {
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #ffffff !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  body[data-printing-resume="true"] > :not(.asu-print-portal) {
+    display: none !important;
+  }
+
+  body[data-printing-resume="true"] .asu-print-portal {
+    display: block !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #ffffff !important;
+  }
+
+  body[data-printing-resume="true"] .asu-print-portal .asu-resume-host {
+    margin: 0 !important;
+    padding: 0 !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  body[data-printing-resume="true"] .asu-print-portal .sheet {
+    width: auto !important;
+    min-height: 0 !important;
+    height: auto !important;
+    max-height: 285mm !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    box-shadow: none !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    overflow: hidden !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  body[data-printing-resume="true"] .asu-print-portal .profile-photo-slot {
+    border-color: transparent !important;
+    background: transparent !important;
+    cursor: default !important;
+  }
+
+  body[data-printing-resume="true"] .asu-print-portal .profile-photo-slot::after,
+  body[data-printing-resume="true"] .asu-print-portal .profile-photo-slot .photo-placeholder {
+    display: none !important;
+  }
+}

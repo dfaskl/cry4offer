@@ -167,6 +167,7 @@ CREATE TABLE IF NOT EXISTS resume_attachments (
   id TEXT PRIMARY KEY,
   user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   version_number INTEGER NOT NULL,
+  display_name TEXT NOT NULL DEFAULT '',
   original_filename TEXT NOT NULL,
   stored_filename TEXT NOT NULL,
   content_type TEXT NOT NULL DEFAULT 'application/octet-stream',
@@ -174,3 +175,19 @@ CREATE TABLE IF NOT EXISTS resume_attachments (
   created_at BIGINT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS resume_attachments_user_ver_idx ON resume_attachments(user_id, version_number);
+
+CREATE TABLE IF NOT EXISTS resume_studio_versions (
+  id TEXT PRIMARY KEY,
+  user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  base_template_id TEXT NOT NULL,
+  company TEXT NOT NULL DEFAULT '',
+  position TEXT NOT NULL DEFAULT '',
+  jd_text TEXT NOT NULL DEFAULT '',
+  sheet_html TEXT NOT NULL,
+  notes TEXT NOT NULL DEFAULT '',
+  linked_application_id TEXT NOT NULL DEFAULT '',
+  created_at BIGINT NOT NULL,
+  updated_at BIGINT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS resume_studio_versions_user_updated_idx ON resume_studio_versions(user_id, updated_at DESC);

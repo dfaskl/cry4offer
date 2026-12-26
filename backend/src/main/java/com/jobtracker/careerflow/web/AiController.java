@@ -176,6 +176,27 @@ public class AiController {
             return mapException("daily-quote", exception);
         }
     }
+
+    @PostMapping("/tailor-resume")
+    public ResponseEntity<?> tailorResume(
+        @CookieValue(value = AuthController.COOKIE_NAME, required = false) String token,
+        @RequestBody(required = false) TailorResumeRequest body,
+        HttpServletRequest request
+    ) {
+        if (!sameOrigin(request)) return error(HttpStatus.FORBIDDEN, "请求来源无效");
+        try {
+            Optional<LegacyUser> user = authController.authenticatedUser(token);
+            if (user.isEmpty()) return error(HttpStatus.UNAUTHORIZED, "请先登录");
+            if (body == null) throw new AiValidationException("请求内容不能为空");
+            return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(
+                sandboxService.tailorResume(
+                    user.get().email(), body.versionName(), body.company(), body.position(), body.jdText(), body.sheetHtml()
+                )
+            );
+        } catch (Exception exception) {
+            return mapException("tailor-resume", exception);
+        }
+    }
     private ResponseEntity<?> mapException(String operation, Exception exception) {
         if (exception instanceof AiValidationException || exception instanceof UnsafeEndpointException) {
             return error(HttpStatus.BAD_REQUEST, exception.getMessage());
@@ -214,4 +235,5 @@ public class AiController {
     public record DailyQuoteRequest(String date) {}
     public record ScheduleAdviceRequest(tools.jackson.databind.JsonNode schedules) {}
     public record NormalizeRequest(tools.jackson.databind.JsonNode application) {}
+    public record TailorResumeRequest(String versionName, String company, String position, String jdText, String sheetHtml) {}
 }

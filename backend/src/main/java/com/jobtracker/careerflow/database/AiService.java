@@ -394,6 +394,43 @@ public class AiService {
         return clean;
     }
 
+    public JsonNode tailorResume(String email, String versionName, String company, String position, String jdText, String sheetHtml) throws Exception {
+        requireCalls();
+        String cleanJd = jdText == null ? "" : jdText.trim();
+        String cleanHtml = sheetHtml == null ? "" : sheetHtml.trim();
+        if (cleanJd.length() < 15) throw new AiValidationException("请先粘贴完整的目标岗位 JD（至少 15 字）");
+        if (cleanJd.length() > 30_000) throw new AiValidationException("JD 内容过长，请精简至 30,000 字以内");
+        if (cleanHtml.isEmpty() || cleanHtml.length() > 150_000) throw new AiValidationException("当前简历 HTML 长度无效");
+        enforceRateLimit(email);
+        ConfigRow config;
+        try (Connection connection = openConnection()) {
+            long userId = sandboxUserId(connection, email);
+            config = configRow(connection, userId).filter(value -> value.encryptedApiKey() != null)
+                .orElseThrow(() -> new AiValidationException("请先在「个人主页 → 大模型 API」配置 API Key"));
+        }
+        requireEncryption();
+        String apiKey = crypto.decrypt(encryptionKey(), config.encryptedApiKey(), config.iv(), config.authTag());
+        JsonNode result = parseModelJson(callTailorResume(
+            endpointPolicy.endpoint(config.apiUrl()), apiKey, config.model(),
+            versionName == null ? "" : versionName.trim(),
+            company == null ? "" : company.trim(),
+            position == null ? "" : position.trim(),
+            cleanJd,
+            cleanHtml
+        ));
+        String tailoredHtml = result.path("sheetHtml").asText("").trim();
+        if (tailoredHtml.isEmpty()) throw new AiResponseException("AI 未返回有效的简历 HTML 片段，请重试");
+        // Strip accidental outer <main class="sheet"> wrapper if model included it
+        tailoredHtml = tailoredHtml.replaceAll("(?is)^\\s*<main[^>]*>\\s*", "")
+            .replaceAll("(?is)\\s*</main>\\s*$", "")
+            .trim();
+        ObjectNode clean = objectMapper.createObjectNode();
+        clean.put("sheetHtml", tailoredHtml);
+        clean.put("summary", optional(result, "summary", 600));
+        copyTextArray(result, clean, "highlights");
+        return clean;
+    }
+
     public JsonNode summarizeInterviewReviews(String email, JsonNode reviews, JsonNode resume) throws Exception {
         return interviewAnalysis(email, reviewSummaryRequestBody("", reviews, resume));
     }
@@ -834,6 +871,52 @@ public class AiService {
             if (!value.isEmpty()) text.append(value);
         }
         return text.toString();
+    }
+
+    private String callTailorResume(
+        URI endpoint, String apiKey, String model,
+        String versionName, String company, String position, String jdText, String sheetHtml
+    ) throws Exception {
+        String systemPrompt = """
+            你是严谨的中文技术简历微调专家。你的任务是根据目标岗位 JD 对候选人的现有简历 HTML 进行定向微调。
+            【严苛红线】
+            1. 严禁编造任何未在原简历中出现过的公司、项目、论文、奖项或虚假数字指标；只能在真实经历基础上优化关键词对齐、措辞侧重与要点顺序。
+            2. 必须严格保持 1 页 A4 容量：输出 HTML 的中文总字数不得超过原简历（建议与原字数持平或略少 0%~5%）。
+            3. 必须严格保留原有的 DOM 结构、CSS 类名（header-grid, profile-photo-slot, section, section-title, company, company-logo, project, project-title, skills-block, span.code 等）和所有 <img> 标签的 src 路径，不要修改证件照和校徽图片路径，不要输出 <script>/<style>/<html>/<head>/<body>/<main> 标签。
+            4. 只返回一个合法 JSON 对象，不要输出 Markdown 代码块或额外解释，字段必须包含：
+               - "sheetHtml": 微调后的 <main class="sheet"> 内部完整 HTML 字符串
+               - "summary": 一句话说明本次微调的核心方向（不超过 120 字）
+               - "highlights": 字符串数组，列出 2~5 条具体改动说明
+            """;
+        String target = (company + " " + position).trim();
+        if (target.isEmpty()) target = versionName;
+        String userPrompt = "目标岗位：" + target + "\n\n【目标岗位 JD】\n" + jdText + "\n\n【当前简历 HTML】\n" + sheetHtml;
+        ObjectNode requestBody = objectMapper.createObjectNode();
+        requestBody.put("model", model);
+        requestBody.put("temperature", 0.2);
+        requestBody.put("max_tokens", 4_096);
+        requestBody.putObject("response_format").put("type", "json_object");
+        ArrayNode messages = requestBody.putArray("messages");
+        messages.addObject().put("role", "system").put("content", systemPrompt);
+        messages.addObject().put("role", "user").put("content", userPrompt);
+        prepareRecognitionRequest(requestBody, endpoint);
+        HttpRequest request = HttpRequest.newBuilder(endpoint)
+            .timeout(Duration.ofSeconds(120))
+            .header("Content-Type", "application/json")
+            .header("Authorization", "Bearer " + apiKey)
+            .POST(HttpRequest.BodyPublishers.ofString(objectMapper.writeValueAsString(requestBody)))
+            .build();
+        HttpResponse<InputStream> response = sendTimed(request, HttpResponse.BodyHandlers.ofInputStream());
+        byte[] responseBytes;
+        try (InputStream body = response.body()) {
+            responseBytes = body.readNBytes(MAX_AI_RESPONSE_BYTES + 1);
+        }
+        if (responseBytes.length > MAX_AI_RESPONSE_BYTES) throw new AiResponseException("AI 响应过大");
+        if (response.statusCode() == 429) throw new AiRateLimitException("AI 服务繁忙，请稍后重试");
+        if (response.statusCode() < 200 || response.statusCode() >= 300) {
+            throw new AiResponseException("AI 请求失败（" + response.statusCode() + "）");
+        }
+        return parseRecognitionResponse(objectMapper.readTree(responseBytes));
     }
 
     private String callNormalize(URI endpoint, String apiKey, String model, JsonNode application) throws Exception {

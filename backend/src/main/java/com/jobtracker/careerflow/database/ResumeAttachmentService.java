@@ -28,8 +28,10 @@ import java.util.UUID;
 public class ResumeAttachmentService {
     public static final long MAX_FILE_BYTES = 15L * 1024 * 1024;
     public static final int MAX_VERSIONS_PER_USER = 30;
+    public static final int MAX_DISPLAY_NAME_LENGTH = 80;
     private static final ZoneId SHANGHAI = ZoneId.of("Asia/Shanghai");
     private static final DateTimeFormatter TIME_FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
+    private static final DateTimeFormatter DATE_FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd");
     private static final Set<String> ALLOWED_EXTENSIONS = Set.of(
         ".pdf", ".doc", ".docx", ".png", ".jpg", ".jpeg", ".webp", ".md", ".txt"
     );
@@ -75,6 +77,16 @@ public class ResumeAttachmentService {
     }
 
     public ResumeAttachmentView upload(String email, String originalFilename, String contentType, byte[] bytes) throws Exception {
+        return upload(email, originalFilename, contentType, bytes, null);
+    }
+
+    public ResumeAttachmentView upload(
+        String email,
+        String originalFilename,
+        String contentType,
+        byte[] bytes,
+        String requestedDisplayName
+    ) throws Exception {
         if (bytes == null || bytes.length == 0) {
             throw new ResumeValidationException("请选择非空的简历附件文件");
         }
@@ -94,6 +106,9 @@ public class ResumeAttachmentService {
         String id = "res_" + System.currentTimeMillis() + "_" + UUID.randomUUID().toString().substring(0, 6);
         String storedFilename = id + ext;
         long now = System.currentTimeMillis();
+        String displayName = (requestedDisplayName == null || requestedDisplayName.isBlank())
+            ? formatDate(now)
+            : sanitizeDisplayName(requestedDisplayName);
 
         Path targetFile = null;
         try (Connection connection = openConnection()) {
@@ -102,7 +117,7 @@ public class ResumeAttachmentService {
                 long userId = requireUserId(connection, email);
                 int currentCount = countByUserId(connection, userId);
                 if (currentCount >= MAX_VERSIONS_PER_USER) {
-                    throw new ResumeValidationException("最多保存 " + MAX_VERSIONS_PER_USER + " 个简历版本，请先删除不需要的旧版本");
+                    throw new ResumeValidationException("最多保存 " + MAX_VERSIONS_PER_USER + " 份简历附件，请先删除不需要的旧简历");
                 }
                 int nextVersion = maxVersionNumber(connection, userId) + 1;
 
@@ -115,28 +130,57 @@ public class ResumeAttachmentService {
                 Files.write(targetFile, bytes);
 
                 try (PreparedStatement insert = connection.prepareStatement(
-                    "INSERT INTO resume_attachments(id,user_id,version_number,original_filename,stored_filename,content_type,file_size,created_at) "
-                        + "VALUES(?,?,?,?,?,?,?,?)"
+                    "INSERT INTO resume_attachments(id,user_id,version_number,display_name,original_filename,stored_filename,content_type,file_size,created_at) "
+                        + "VALUES(?,?,?,?,?,?,?,?,?)"
                 )) {
                     insert.setString(1, id);
                     insert.setLong(2, userId);
                     insert.setInt(3, nextVersion);
-                    insert.setString(4, cleanName);
-                    insert.setString(5, storedFilename);
-                    insert.setString(6, resolvedContentType);
-                    insert.setLong(7, bytes.length);
-                    insert.setLong(8, now);
+                    insert.setString(4, displayName);
+                    insert.setString(5, cleanName);
+                    insert.setString(6, storedFilename);
+                    insert.setString(7, resolvedContentType);
+                    insert.setLong(8, bytes.length);
+                    insert.setLong(9, now);
                     insert.executeUpdate();
                 }
                 connection.commit();
                 return new ResumeAttachmentView(
-                    id, nextVersion, "版本 " + nextVersion, cleanName, resolvedContentType, bytes.length, formatMillis(now)
+                    id, nextVersion, displayName, displayName, cleanName, resolvedContentType, bytes.length, formatMillis(now)
                 );
             } catch (Exception exception) {
                 connection.rollback();
                 if (targetFile != null) {
                     try { Files.deleteIfExists(targetFile); } catch (IOException ignored) {}
                 }
+                throw exception;
+            }
+        }
+    }
+
+    public List<ResumeAttachmentView> rename(String email, String id, String requestedDisplayName) throws Exception {
+        String cleanId = id == null ? "" : id.trim();
+        if (cleanId.isEmpty()) throw new ResumeNotFoundException("简历附件不存在");
+        String displayName = sanitizeDisplayName(requestedDisplayName);
+
+        try (Connection connection = openConnection()) {
+            connection.setAutoCommit(false);
+            try {
+                long userId = requireUserId(connection, email);
+                try (PreparedStatement update = connection.prepareStatement(
+                    "UPDATE resume_attachments SET display_name=? WHERE id=? AND user_id=?"
+                )) {
+                    update.setString(1, displayName);
+                    update.setString(2, cleanId);
+                    update.setLong(3, userId);
+                    if (update.executeUpdate() == 0) {
+                        throw new ResumeNotFoundException("简历附件不存在");
+                    }
+                }
+                connection.commit();
+                return listByUserId(connection, userId);
+            } catch (Exception exception) {
+                connection.rollback();
                 throw exception;
             }
         }
@@ -259,26 +303,27 @@ public class ResumeAttachmentService {
         try (Connection connection = openConnection()) {
             long userId = requireUserId(connection, email);
             try (PreparedStatement statement = connection.prepareStatement(
-                "SELECT id,version_number,original_filename,stored_filename,content_type,file_size,created_at "
+                "SELECT id,version_number,display_name,original_filename,stored_filename,content_type,file_size,created_at "
                     + "FROM resume_attachments WHERE id=? AND user_id=?"
             )) {
                 statement.setString(1, cleanId);
                 statement.setLong(2, userId);
                 try (ResultSet rows = statement.executeQuery()) {
-                    if (!rows.next()) throw new ResumeNotFoundException("简历版本不存在");
+                    if (!rows.next()) throw new ResumeNotFoundException("简历附件不存在");
                     int version = rows.getInt("version_number");
+                    long createdAt = rows.getLong("created_at");
+                    String displayName = resolveDisplayName(rows.getString("display_name"), createdAt);
                     String original = rows.getString("original_filename");
                     String stored = rows.getString("stored_filename");
                     String contentType = rows.getString("content_type");
                     long size = rows.getLong("file_size");
-                    long createdAt = rows.getLong("created_at");
                     Path userDir = userStorageDir(userId);
                     Path path = userDir.resolve(stored).normalize();
                     if (!path.startsWith(userDir) || !Files.isRegularFile(path)) {
                         throw new ResumeNotFoundException("简历附件文件不存在或已被移除");
                     }
                     ResumeAttachmentView meta = new ResumeAttachmentView(
-                        rows.getString("id"), version, "版本 " + version, original, contentType, size, formatMillis(createdAt)
+                        rows.getString("id"), version, displayName, displayName, original, contentType, size, formatMillis(createdAt)
                     );
                     return new ResumeAttachmentFile(meta, path);
                 }
@@ -289,21 +334,24 @@ public class ResumeAttachmentService {
     private List<ResumeAttachmentView> listByUserId(Connection connection, long userId) throws Exception {
         List<ResumeAttachmentView> result = new ArrayList<>();
         try (PreparedStatement statement = connection.prepareStatement(
-            "SELECT id,version_number,original_filename,content_type,file_size,created_at "
+            "SELECT id,version_number,display_name,original_filename,content_type,file_size,created_at "
                 + "FROM resume_attachments WHERE user_id=? ORDER BY version_number ASC, created_at ASC"
         )) {
             statement.setLong(1, userId);
             try (ResultSet rows = statement.executeQuery()) {
                 while (rows.next()) {
                     int version = rows.getInt("version_number");
+                    long createdAt = rows.getLong("created_at");
+                    String displayName = resolveDisplayName(rows.getString("display_name"), createdAt);
                     result.add(new ResumeAttachmentView(
                         rows.getString("id"),
                         version,
-                        "版本 " + version,
+                        displayName,
+                        displayName,
                         rows.getString("original_filename"),
                         rows.getString("content_type"),
                         rows.getLong("file_size"),
-                        formatMillis(rows.getLong("created_at"))
+                        formatMillis(createdAt)
                     ));
                 }
             }
@@ -399,9 +447,30 @@ public class ResumeAttachmentService {
         return filename.substring(dot).toLowerCase(Locale.ROOT);
     }
 
+    private String sanitizeDisplayName(String value) {
+        String clean = value == null ? "" : value.replaceAll("[\\r\\n\\t\\p{Cntrl}]", "").trim();
+        if (clean.isEmpty()) throw new ResumeValidationException("简历名称不能为空");
+        if (clean.length() > MAX_DISPLAY_NAME_LENGTH) {
+            throw new ResumeValidationException("简历名称不能超过 " + MAX_DISPLAY_NAME_LENGTH + " 个字符");
+        }
+        return clean;
+    }
+
+    private String resolveDisplayName(String storedDisplayName, long createdAt) {
+        if (storedDisplayName != null && !storedDisplayName.isBlank()) {
+            return storedDisplayName.trim();
+        }
+        return formatDate(createdAt);
+    }
+
     private String formatMillis(long millis) {
         if (millis <= 0) return "";
         return TIME_FORMAT.format(Instant.ofEpochMilli(millis).atZone(SHANGHAI));
+    }
+
+    private String formatDate(long millis) {
+        long effective = millis > 0 ? millis : System.currentTimeMillis();
+        return DATE_FORMAT.format(Instant.ofEpochMilli(effective).atZone(SHANGHAI));
     }
 
     private Connection openConnection() throws Exception {
@@ -418,6 +487,7 @@ public class ResumeAttachmentService {
     public record ResumeAttachmentView(
         String id,
         int versionNumber,
+        String displayName,
         String versionLabel,
         String originalFilename,
         String contentType,

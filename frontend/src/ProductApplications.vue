@@ -11,6 +11,7 @@ import BaseSelect from './BaseSelect.vue'
 import DateTime24Input from './DateTime24Input.vue'
 import ScheduleTimeModeNotice from './ScheduleTimeModeNotice.vue'
 import { confirmDialog } from './modalDialogs'
+import { BUILTIN_RESUME_TEMPLATES, findBuiltinTemplate } from './resume-studio/builtinTemplates'
 
 const store = useJobTrackerStore()
 const props = defineProps<{ focusApplicationId?: string }>()
@@ -136,6 +137,7 @@ function onGlobalKeydown(event: KeyboardEvent) {
 onMounted(() => {
   void loadCompanyLinks()
   if (store.user.value && !store.resumeAttachmentsLoaded.value) void store.refreshResumeAttachments()
+  if (store.user.value && !store.studioVersionsLoaded.value) void store.refreshStudioVersions()
   window.addEventListener('keydown', onGlobalKeydown)
 })
 onActivated(() => {
@@ -143,7 +145,10 @@ onActivated(() => {
   listClock = window.setInterval(() => { listTime.value = Date.now() }, 30_000)
   void focusApplicationInList()
   void loadCompanyLinks()
-  if (store.user.value) void store.refreshResumeAttachments()
+  if (store.user.value) {
+    void store.refreshResumeAttachments()
+    void store.refreshStudioVersions()
+  }
 })
 function stopApplicationView() {
   window.clearInterval(listClock)
@@ -456,32 +461,73 @@ function officialUrl(item:JobApplication){return configuredOfficialUrl(item)||'h
 function localParts(date=new Date()){const pad=(v:number)=>String(v).padStart(2,'0');return date.getFullYear()+'-'+pad(date.getMonth()+1)+'-'+pad(date.getDate())+'T'+pad(date.getHours())+':'+pad(date.getMinutes())}
 function today(){return localParts().slice(0,10)}
 const resumeById = computed(() => new Map(store.resumeAttachments.value.map(item => [item.id, item])))
-const resumeSelectOptions = computed(() => {
-  const latestId = store.latestResumeAttachment.value?.id || ''
-  const ordered = [...store.resumeAttachments.value].sort((a, b) => b.versionNumber - a.versionNumber)
-  const options = ordered.map(item => ({
-    value: item.id,
-    label: `${item.versionLabel}${item.id === latestId ? '（最新）' : ''} · ${item.originalFilename}`,
-  }))
-  const currentId = String(form.resumeVersionId || '').trim()
-  if (currentId && !resumeById.value.has(currentId)) {
-    options.unshift({ value: currentId, label: '已删除版本（可重新选择）' })
+const studioVersionById = computed(() => new Map(store.studioVersions.value.map(item => [item.id, item])))
+type ResolvedResumeRef = { kind: 'studio-version' | 'studio-template' | 'attachment'; id: string; label: string; tooltip: string }
+function resolveResumeRef(idValue: unknown): ResolvedResumeRef | null {
+  const id = String(idValue || '').trim()
+  if (!id) return null
+  const studioVer = studioVersionById.value.get(id)
+  if (studioVer) {
+    return { kind: 'studio-version', id, label: studioVer.name, tooltip: `简历工作台定制版 · ${studioVer.company || studioVer.position || studioVer.name}` }
   }
-  options.push({ value: '', label: '不标注简历版本' })
+  const tpl = findBuiltinTemplate(id)
+  if (tpl) {
+    return { kind: 'studio-template', id, label: `${tpl.name}（母版）`, tooltip: `简历工作台核心母版 · ${tpl.defaultTitle}` }
+  }
+  const att = resumeById.value.get(id)
+  if (att) {
+    return { kind: 'attachment', id, label: att.displayName || att.versionLabel, tooltip: att.originalFilename }
+  }
+  return null
+}
+const resumeSelectOptions = computed(() => {
+  const options: { value: string; label: string }[] = []
+  for (const ver of store.studioVersions.value) {
+    const suffix = [ver.company, ver.position].filter(Boolean).join(' · ')
+    options.push({
+      value: ver.id,
+      label: `〔定制版〕${ver.name}${suffix ? `（${suffix}）` : ''}`,
+    })
+  }
+  for (const tpl of BUILTIN_RESUME_TEMPLATES) {
+    options.push({
+      value: tpl.id,
+      label: `〔核心母版〕${tpl.name}`,
+    })
+  }
+  const latestId = store.latestResumeAttachment.value?.id || ''
+  const orderedAtts = [...store.resumeAttachments.value].sort((a, b) => b.versionNumber - a.versionNumber)
+  for (const item of orderedAtts) {
+    const name = item.displayName || item.versionLabel
+    options.push({
+      value: item.id,
+      label: `〔附件〕${name}${item.id === latestId ? '（最新）' : ''} · ${item.originalFilename}`,
+    })
+  }
+  const currentId = String(form.resumeVersionId || '').trim()
+  if (currentId && !resolveResumeRef(currentId)) {
+    options.unshift({ value: currentId, label: '已删除简历（可重新选择）' })
+  }
+  options.push({ value: '', label: '不标注简历' })
   return options
 })
 function resumeInfo(item: JobApplication) {
-  const id = String(item.resumeVersionId || '').trim()
-  return id ? (resumeById.value.get(id) || null) : null
+  return resolveResumeRef(item.resumeVersionId)
 }
 function resumeBadgeLabel(item: JobApplication) {
   const id = String(item.resumeVersionId || '').trim()
   if (!id) return ''
-  const found = resumeById.value.get(id)
-  return found ? found.versionLabel : '已删除版本'
+  const resolved = resolveResumeRef(id)
+  return resolved ? resolved.label : '已删除简历'
 }
 function resumePreviewUrl(id: unknown) {
   return `/api/poc/resumes/${encodeURIComponent(String(id || ''))}/file`
+}
+function openStudioVersion(id: unknown) {
+  const cleanId = String(id || '').trim()
+  if (!cleanId) return
+  selected.value = null
+  window.location.hash = `/resume-studio?version=${encodeURIComponent(cleanId)}`
 }
 
 function emptyApplication(){return {company:'',position:'',city:'',channel:'官网',appliedDate:today(),stage:'已投递',status:'等待结果',notes:'',resumeVersionId:store.latestResumeAttachment.value?.id||''}}
@@ -736,7 +782,7 @@ async function removeEvent(item:JobEvent){
           <div class="kanban-card-tags">
             <small v-if="String(row.item.city||'').trim()">{{ row.item.city }}</small>
             <small v-if="String(row.item.channel||'').trim()">{{ row.item.channel }}</small>
-            <small v-if="resumeBadgeLabel(row.item)" class="resume-version-pill" :title="resumeInfo(row.item)?.originalFilename || '简历版本'">简历 · {{ resumeBadgeLabel(row.item) }}</small>
+            <small v-if="resumeBadgeLabel(row.item)" class="resume-version-pill" :title="resumeInfo(row.item)?.tooltip || '简历版本'">简历 · {{ resumeBadgeLabel(row.item) }}</small>
             <em v-if="row.health" :class="`health-${row.health?.tone}`">{{ row.health?.label }} · {{ row.health?.days }}天</em>
           </div>
           <div v-if="row.nodes.length" class="kanban-card-foot">
@@ -758,7 +804,7 @@ async function removeEvent(item:JobEvent){
           <span class="position">{{text(row.item.position,'未填写岗位')}}</span>
           <small v-if="String(row.item.city||'').trim()">{{row.item.city}}</small>
           <small v-if="String(row.item.channel||'').trim()">{{row.item.channel}}</small>
-          <small v-if="resumeBadgeLabel(row.item)" class="resume-version-pill" :title="resumeInfo(row.item)?.originalFilename || '简历版本'">简历 · {{ resumeBadgeLabel(row.item) }}</small>
+          <small v-if="resumeBadgeLabel(row.item)" class="resume-version-pill" :title="resumeInfo(row.item)?.tooltip || '简历版本'">简历 · {{ resumeBadgeLabel(row.item) }}</small>
         </div>
         <em v-if="row.health" :class="`health-${row.health?.tone}`">{{row.health?.label}} · {{row.health?.days}}天</em>
         <span v-if="String(row.item.notes||'').trim()" class="application-note" :title="text(row.item.notes)">{{text(row.item.notes)}}</span>
@@ -807,7 +853,7 @@ async function removeEvent(item:JobEvent){
     </div>
     <div class="detail-scroll">
     <h3 class="section-heading">基本信息</h3>
-    <div class="basic-info"><div><strong>投递日期</strong><span>{{text(selected.appliedDate)}}</span><strong>投递渠道</strong><span>{{text(selected.channel)}}</span><strong>投递简历</strong><a v-if="resumeInfo(selected)" class="resume-detail-link" :href="resumePreviewUrl(selected.resumeVersionId)" target="_blank" rel="noopener noreferrer" :title="resumeInfo(selected)?.originalFilename">{{ resumeInfo(selected)?.versionLabel }}<AppIcon name="external-link" :size="12" /></a><span v-else-if="selected.resumeVersionId">已删除版本</span><span v-else>未标注</span></div><p v-if="String(selected.notes||'').trim()"><b>备注</b>{{selected.notes}}</p></div>
+    <div class="basic-info"><div><strong>投递日期</strong><span>{{text(selected.appliedDate)}}</span><strong>投递渠道</strong><span>{{text(selected.channel)}}</span><strong>投递简历</strong><button v-if="resumeInfo(selected) && resumeInfo(selected)?.kind !== 'attachment'" type="button" class="resume-detail-link" :title="resumeInfo(selected)?.tooltip" @click="openStudioVersion(selected.resumeVersionId)">{{ resumeInfo(selected)?.label }}<AppIcon name="external-link" :size="12" /></button><a v-else-if="resumeInfo(selected)" class="resume-detail-link" :href="resumePreviewUrl(selected.resumeVersionId)" target="_blank" rel="noopener noreferrer" :title="resumeInfo(selected)?.tooltip">{{ resumeInfo(selected)?.label }}<AppIcon name="external-link" :size="12" /></a><span v-else-if="selected.resumeVersionId">已删除简历</span><span v-else>未标注</span></div><p v-if="String(selected.notes||'').trim()"><b>备注</b>{{selected.notes}}</p></div>
     <h3 class="section-heading">安排记录</h3>
     <div v-if="selectedEvents.length" class="event-records">
       <article v-for="item in selectedEvents" :key="item.id" class="event-record">
@@ -836,7 +882,7 @@ async function removeEvent(item:JobEvent){
 </Teleport>
 <Teleport to="body">
 <EditorDialog v-if="editing" backdrop-class="backdrop" labelled-by="application-editor-title" @dismiss="closeEditors"><form class="modal form" @submit.prevent="saveApplication"><button type="button" class="close icon-button" aria-label="关闭投递编辑窗口" title="关闭" @click="closeEditors"><AppIcon name="close" :size="17" /></button><h2 id="application-editor-title">{{selected?'编辑投递':'新建投递'}}</h2>
-<label><span>公司 *</span><input v-model="form.company" autofocus required maxlength="120" @input="officialChoice=officialMatches.find(item=>item.exact)?.url||'__manual__'"></label><label><span>岗位 *</span><input v-model="form.position" required maxlength="160"></label><label v-if="!selected" class="wide official-link-field"><span>公司官网链接 <small>{{officialMatchStatus}}</small></span><BaseSelect v-model="officialChoice" :options="[{value:'__manual__',label:officialMatches.length?'手动填写其他链接':'手动填写官网链接'},...officialMatches.map(item=>({value:item.url,label:`${item.exact?'〔已匹配〕':'〔相近公司〕'} ${item.company} · ${item.url}`}))]" @update:model-value="applyOfficialCompany" /><input v-if="officialChoice==='__manual__'" v-model="officialManual" type="url" placeholder="https://careers.example.com" autocomplete="url"><small>链接按公司保存，同一公司的其他投递会自动复用。</small></label><label><span>地点</span><input v-model="form.city"></label><label><span>渠道</span><BaseSelect v-model="form.channel" :options="channels" /></label><label><span>投递日期</span><input v-model="form.appliedDate" type="date"></label><label><span>当前阶段（自动推导）</span><div class="stage-readonly-box"><strong>{{ previewStage }}</strong><small>由日程进度与状态自动计算</small></div></label><label><span>状态</span><BaseSelect v-model="form.status" :options="statuses" /></label><label><span>投递简历版本</span><BaseSelect v-model="form.resumeVersionId" :options="resumeSelectOptions" :searchable="false" /><small v-if="!store.resumeAttachments.value.length">还没有上传简历附件，可在首页或「个人主页 → 我的简历」上传。</small></label><label class="wide"><span>备注</span><textarea v-model="form.notes" maxlength="4000" rows="3"></textarea></label><div v-if="aiChanges.length||aiWarnings.length" class="ai-review wide"><p v-for="item in aiChanges" :key="item">{{item}}</p><p v-for="item in aiWarnings" :key="item" class="warn">请核对：{{item}}</p></div><p v-if="error" class="field-error wide" role="alert">{{ error }}</p><div class="actions wide"><button type="button" class="secondary detail-btn" :disabled="busy" @click="normalizeApplication"><AppIcon name="sparkles" :size="15" /><span>AI 规范</span></button><button class="primary-action" :disabled="busy">保存</button><button type="button" class="secondary" @click="closeEditors">取消</button></div></form></EditorDialog>
+<label><span>公司 *</span><input v-model="form.company" autofocus required maxlength="120" @input="officialChoice=officialMatches.find(item=>item.exact)?.url||'__manual__'"></label><label><span>岗位 *</span><input v-model="form.position" required maxlength="160"></label><label v-if="!selected" class="wide official-link-field"><span>公司官网链接 <small>{{officialMatchStatus}}</small></span><BaseSelect v-model="officialChoice" :options="[{value:'__manual__',label:officialMatches.length?'手动填写其他链接':'手动填写官网链接'},...officialMatches.map(item=>({value:item.url,label:`${item.exact?'〔已匹配〕':'〔相近公司〕'} ${item.company} · ${item.url}`}))]" @update:model-value="applyOfficialCompany" /><input v-if="officialChoice==='__manual__'" v-model="officialManual" type="url" placeholder="https://careers.example.com" autocomplete="url"><small>链接按公司保存，同一公司的其他投递会自动复用。</small></label><label><span>地点</span><input v-model="form.city"></label><label><span>渠道</span><BaseSelect v-model="form.channel" :options="channels" /></label><label><span>投递日期</span><input v-model="form.appliedDate" type="date"></label><label><span>当前阶段（自动推导）</span><div class="stage-readonly-box"><strong>{{ previewStage }}</strong><small>由日程进度与状态自动计算</small></div></label><label><span>状态</span><BaseSelect v-model="form.status" :options="statuses" /></label><label><span>使用简历版本</span><BaseSelect v-model="form.resumeVersionId" :options="resumeSelectOptions" /></label><label class="wide"><span>备注</span><textarea v-model="form.notes" maxlength="4000" rows="3"></textarea></label><div v-if="aiChanges.length||aiWarnings.length" class="ai-review wide"><p v-for="item in aiChanges" :key="item">{{item}}</p><p v-for="item in aiWarnings" :key="item" class="warn">请核对：{{item}}</p></div><p v-if="error" class="field-error wide" role="alert">{{ error }}</p><div class="actions wide"><button type="button" class="secondary detail-btn" :disabled="busy" @click="normalizeApplication"><AppIcon name="sparkles" :size="15" /><span>AI 规范</span></button><button class="primary-action" :disabled="busy">保存</button><button type="button" class="secondary" @click="closeEditors">取消</button></div></form></EditorDialog>
 </Teleport>
 
 <Teleport to="body">
@@ -871,7 +917,7 @@ async function removeEvent(item:JobEvent){
 .basic-info > div { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; font-size: 13.5px; }
 .basic-info strong { color: var(--color-muted-foreground); font-size: 12.5px; font-weight: 600; }
 .basic-info span { color: var(--color-foreground); margin-right: 12px; }
-.resume-detail-link { display: inline-flex; align-items: center; gap: 4px; margin-right: 12px; padding: 2px 9px; border-radius: 999px; background: var(--surface-selected); color: var(--color-primary); font-size: 12.5px; font-weight: 600; text-decoration: none; }
+.resume-detail-link { display: inline-flex; align-items: center; gap: 4px; margin-right: 12px; padding: 2px 9px; height: auto; min-height: 24px; border: 0; border-radius: 999px; background: var(--surface-selected); color: var(--color-primary); font-size: 12.5px; font-weight: 600; text-decoration: none; cursor: pointer; }
 .resume-detail-link:hover { text-decoration: underline; }
 .resume-version-pill { padding: 2px 7px; border-radius: 999px; background: var(--surface-selected) !important; color: var(--color-primary) !important; font-weight: 600; }
 .basic-info p { margin: 12px 0 0; padding-top: 10px; border-top: 1px solid var(--color-border); color: var(--color-foreground); font-size: 13.5px; white-space: pre-wrap; overflow-wrap: anywhere; }
