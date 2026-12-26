@@ -105,6 +105,14 @@
   content: "点击替换";
 }
 
+.asu-resume-host.asu-readonly .profile-photo-slot {
+  cursor: default;
+}
+
+.asu-resume-host.asu-readonly .profile-photo-slot::after {
+  display: none;
+}
+
 .asu-resume-host .photo-placeholder {
   pointer-events: none;
 }

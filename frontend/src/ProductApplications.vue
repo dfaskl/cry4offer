@@ -526,8 +526,9 @@ function resumePreviewUrl(id: unknown) {
 function openStudioVersion(id: unknown) {
   const cleanId = String(id || '').trim()
   if (!cleanId) return
-  selected.value = null
-  window.location.hash = `/resume-studio?version=${encodeURIComponent(cleanId)}`
+  const paramKey = cleanId.startsWith('tpl:') ? 'template' : 'version'
+  const url = `${window.location.pathname}${window.location.search}#/resume-editor?${paramKey}=${encodeURIComponent(cleanId)}`
+  window.open(url, '_blank', 'noopener')
 }
 
 function emptyApplication(){return {company:'',position:'',city:'',channel:'官网',appliedDate:today(),stage:'已投递',status:'等待结果',notes:'',resumeVersionId:store.latestResumeAttachment.value?.id||''}}

@@ -28,10 +28,59 @@ export type ResumeVersionPayload = {
   linkedApplicationId: string
 }
 
-export type AiTailorResult = {
-  sheetHtml: string
-  summary: string
-  highlights: string[]
+export function buildResumeEditorUrl(params: { versionId?: string; templateId?: string }): string {
+  const query = new URLSearchParams()
+  if (params.versionId) query.set('version', params.versionId)
+  else if (params.templateId) query.set('template', params.templateId)
+  return `${window.location.pathname}${window.location.search}#/resume-editor?${query.toString()}`
+}
+
+const SYNC_CHANNEL_NAME = 'cry4offer-resume-studio-sync'
+const SYNC_STORAGE_KEY = 'cry4offer:resume-studio:updated-at'
+
+export function broadcastResumeStudioUpdated(versionId?: string) {
+  const payload = { type: 'updated', versionId: versionId || '', at: Date.now() }
+  try {
+    if (typeof BroadcastChannel !== 'undefined') {
+      const ch = new BroadcastChannel(SYNC_CHANNEL_NAME)
+      ch.postMessage(payload)
+      ch.close()
+    }
+  } catch { /* ignore */ }
+  try {
+    localStorage.setItem(SYNC_STORAGE_KEY, JSON.stringify(payload))
+  } catch { /* ignore */ }
+}
+
+export function subscribeResumeStudioUpdates(onUpdate: (versionId?: string) => void): () => void {
+  let ch: BroadcastChannel | null = null
+  const handleMessage = (event: MessageEvent) => {
+    const data = event.data as { type?: string; versionId?: string } | undefined
+    if (data?.type === 'updated') onUpdate(data.versionId)
+  }
+  const handleStorage = (event: StorageEvent) => {
+    if (event.key !== SYNC_STORAGE_KEY || !event.newValue) return
+    try {
+      const parsed = JSON.parse(event.newValue) as { versionId?: string }
+      onUpdate(parsed.versionId)
+    } catch {
+      onUpdate()
+    }
+  }
+  try {
+    if (typeof BroadcastChannel !== 'undefined') {
+      ch = new BroadcastChannel(SYNC_CHANNEL_NAME)
+      ch.addEventListener('message', handleMessage)
+    }
+  } catch { /* ignore */ }
+  window.addEventListener('storage', handleStorage)
+  return () => {
+    if (ch) {
+      ch.removeEventListener('message', handleMessage)
+      ch.close()
+    }
+    window.removeEventListener('storage', handleStorage)
+  }
 }
 
 export function sanitizeResumeHtml(raw: string): string {
@@ -105,18 +154,5 @@ export async function importStudioVersions(versions: ResumeVersionPayload[], rep
   return api<{ importedCount: number; items: ResumeVersion[] }>('/api/poc/resume-studio/import', {
     method: 'POST',
     body: JSON.stringify({ versions, replaceExisting }),
-  })
-}
-
-export async function tailorResumeWithAi(payload: {
-  versionName: string
-  company: string
-  position: string
-  jdText: string
-  sheetHtml: string
-}): Promise<AiTailorResult> {
-  return api<AiTailorResult>('/api/poc/ai-sandbox/tailor-resume', {
-    method: 'POST',
-    body: JSON.stringify(payload),
   })
 }

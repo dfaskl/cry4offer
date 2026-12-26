@@ -515,8 +515,7 @@ onBeforeUnmount(() => {
         'profile-page-shell': activePage === 'profile',
         'admin-page-shell': activePage === 'admin',
         'stats-page': activePage === 'stats',
-        'interview-summary-page': activePage === 'interview-summary',
-        'resume-studio-page': activePage === 'resume-studio'
+        'interview-summary-page': activePage === 'interview-summary'
       }"
     >
       <header v-show="activePage === 'applications'" class="topbar">
@@ -538,8 +537,7 @@ onBeforeUnmount(() => {
           'admin-content': activePage === 'admin',
           'stats-content': activePage === 'stats',
           'guide-content-shell': activePage === 'guide',
-          'interview-summary-content': activePage === 'interview-summary',
-          'resume-studio-content': activePage === 'resume-studio'
+          'interview-summary-content': activePage === 'interview-summary'
         }"
       >
         <KeepAlive :max="8">
@@ -797,19 +795,6 @@ nav button.active:hover { background: transparent; }
     radial-gradient(ellipse 52% 40% at 14% 12%, var(--ambient-glow-2), transparent 65%),
     radial-gradient(ellipse 46% 36% at 54% 96%, var(--ambient-glow-3), transparent 70%);
   background-attachment: fixed;
-}
-
-.product-main.resume-studio-page {
-  height: 100dvh;
-  padding: 0;
-  overflow: hidden;
-}
-.page-content.resume-studio-content {
-  width: 100%;
-  max-width: none;
-  height: 100%;
-  padding: 0;
-  overflow: hidden;
 }
 
 .topbar {
@@ -1076,16 +1061,6 @@ nav button.active:hover { background: transparent; }
     min-height: 100dvh;
     margin-left: 0;
     padding: 68px var(--workspace-gutter) calc(84px + env(safe-area-inset-bottom));
-    overflow: visible;
-  }
-
-  .product-main.resume-studio-page {
-    height: auto;
-    overflow: visible;
-    padding: 0;
-  }
-  .page-content.resume-studio-content {
-    height: auto;
     overflow: visible;
   }
 

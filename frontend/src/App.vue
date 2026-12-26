@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import ProductShell from './ProductShell.vue'
 import LoginPage from './LoginPage.vue'
 import GlobalToastBridge from './GlobalToastBridge.vue'
@@ -8,8 +8,12 @@ import LoginTransitionOverlay from './LoginTransitionOverlay.vue'
 import { useJobTrackerStore } from './jobTrackerStore'
 import { isSupportedRoute, pageFromRoute, readHashRoute, resolveRequestedRoute } from './routes'
 
+const ResumeCompareEditor = defineAsyncComponent(() => import('./resume-studio/ResumeCompareEditor.vue'))
+
 const store = useJobTrackerStore()
 const ready = ref(false)
+const currentHashRoute = ref(readHashRoute(window.location.hash))
+const isStandaloneResumeEditor = computed(() => pageFromRoute(currentHashRoute.value) === 'resume-editor')
 const requestedRoute = ref(readRequestedRoute())
 const loginTransitionTrigger = ref(0)
 const loginRevealing = ref(false)
@@ -45,11 +49,13 @@ function readRequestedRoute() {
 
 function replaceHash(route: string) {
   window.history.replaceState(null, '', window.location.pathname + window.location.search + '#/' + route)
+  currentHashRoute.value = route
 }
 
 function enforceAuthRoute() {
+  currentHashRoute.value = readRouteFromHash()
   if (!ready.value) return
-  const route = readRouteFromHash()
+  const route = currentHashRoute.value
   const page = pageFromRoute(route)
   if (!store.user.value) {
     if (isSupportedRoute(page)) {
@@ -81,10 +87,11 @@ watch(store.user, (nextUser, prevUser) => {
     return
   }
   if (ready.value && !prevUser && nextUser) {
+    const keepEditorTarget = pageFromRoute(requestedRoute.value) === 'resume-editor' ? requestedRoute.value : ''
     requestedRoute.value = ''
     safeRemoveSession('job-tracker-requested-page')
-    replaceHash('home')
-    loginTransitionTrigger.value += 1
+    replaceHash(keepEditorTarget || 'home')
+    if (!keepEditorTarget) loginTransitionTrigger.value += 1
     return
   }
   enforceAuthRoute()
@@ -100,6 +107,7 @@ onBeforeUnmount(() => {
     <div v-if="!ready" class="session-loading" role="status" aria-live="polite">
       <img src="/favicon.svg" alt=""><span>正在确认登录状态…</span>
     </div>
+    <ResumeCompareEditor v-else-if="store.user.value && isStandaloneResumeEditor" />
     <ProductShell v-else-if="store.user.value" />
     <LoginPage v-else />
     <LoginTransitionOverlay :trigger="loginTransitionTrigger" @reveal="handleLoginReveal" />
