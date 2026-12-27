@@ -52,10 +52,18 @@ public class DatabaseSchemaInitializer implements ApplicationRunner {
                 if (!hasCreatorUserId) {
                     statement.executeUpdate("ALTER TABLE interview_groups ADD COLUMN creator_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL");
                 }
+                boolean hasResumeDisplayName = false;
+                try (var columns = statement.executeQuery("PRAGMA table_info(resume_attachments)")) {
+                    while (columns.next()) if ("display_name".equalsIgnoreCase(columns.getString("name"))) hasResumeDisplayName = true;
+                }
+                if (!hasResumeDisplayName) {
+                    statement.executeUpdate("ALTER TABLE resume_attachments ADD COLUMN display_name TEXT NOT NULL DEFAULT ''");
+                }
             } else {
                 statement.execute(sql);
                 statement.executeUpdate("ALTER TABLE collected_mails ADD COLUMN IF NOT EXISTS body_html TEXT");
                 statement.executeUpdate("ALTER TABLE interview_groups ADD COLUMN IF NOT EXISTS creator_user_id BIGINT REFERENCES users(id) ON DELETE SET NULL");
+                statement.executeUpdate("ALTER TABLE resume_attachments ADD COLUMN IF NOT EXISTS display_name TEXT NOT NULL DEFAULT ''");
             }
             statement.executeUpdate("DELETE FROM sessions WHERE expires_at <= NOW()");
             String adminEmail = environment.getProperty("ADMIN_EMAIL", "").trim().toLowerCase();

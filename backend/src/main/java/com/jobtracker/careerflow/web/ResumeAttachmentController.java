@@ -21,6 +21,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.CookieValue;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
@@ -67,6 +68,7 @@ public class ResumeAttachmentController {
     public ResponseEntity<?> upload(
         @CookieValue(value = AuthController.COOKIE_NAME, required = false) String token,
         @RequestParam("file") MultipartFile file,
+        @RequestParam(value = "displayName", required = false) String displayName,
         HttpServletRequest request
     ) {
         if (!RequestOriginPolicy.isSameOrigin(request)) return error(HttpStatus.FORBIDDEN, "请求来源无效");
@@ -78,13 +80,36 @@ public class ResumeAttachmentController {
                 user.get().email(),
                 file.getOriginalFilename(),
                 file.getContentType(),
-                file.getBytes()
+                file.getBytes(),
+                displayName
             );
             List<ResumeAttachmentView> items = resumeService.list(user.get().email());
             return ResponseEntity.status(HttpStatus.CREATED).cacheControl(CacheControl.noStore())
                 .body(new ResumeUploadResponse(created, items));
         } catch (Exception exception) {
             return mapException("upload", exception);
+        }
+    }
+
+    @PatchMapping("/{id}")
+    public ResponseEntity<?> rename(
+        @CookieValue(value = AuthController.COOKIE_NAME, required = false) String token,
+        @PathVariable String id,
+        @RequestBody(required = false) RenameRequest body,
+        HttpServletRequest request
+    ) {
+        if (!RequestOriginPolicy.isSameOrigin(request)) return error(HttpStatus.FORBIDDEN, "请求来源无效");
+        try {
+            Optional<LegacyUser> user = authController.authenticatedUser(token);
+            if (user.isEmpty()) return error(HttpStatus.UNAUTHORIZED, "请先登录");
+            List<ResumeAttachmentView> items = resumeService.rename(
+                user.get().email(),
+                id,
+                body == null ? null : body.displayName()
+            );
+            return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(new ResumeListResponse(items));
+        } catch (Exception exception) {
+            return mapException("rename", exception);
         }
     }
 
@@ -144,7 +169,8 @@ public class ResumeAttachmentController {
             } catch (Exception ignored) {
                 mediaType = MediaType.APPLICATION_OCTET_STREAM;
             }
-            String downloadName = "简历版本" + meta.versionNumber() + "_" + meta.originalFilename();
+            String safeTitle = meta.displayName().replaceAll("[\\\\/:*?\"<>|]", "_").trim();
+            String downloadName = (safeTitle.isEmpty() ? "简历" : safeTitle) + "_" + meta.originalFilename();
             ContentDisposition disposition = (download
                 ? ContentDisposition.attachment()
                 : ContentDisposition.inline())
@@ -175,6 +201,7 @@ public class ResumeAttachmentController {
         return ResponseEntity.status(status).cacheControl(CacheControl.noStore()).body(Map.of("message", message));
     }
 
+    public record RenameRequest(String displayName) {}
     public record ReorderRequest(List<String> orderedIds) {}
     public record ResumeListResponse(List<ResumeAttachmentView> items) {}
     public record ResumeUploadResponse(ResumeAttachmentView item, List<ResumeAttachmentView> items) {}

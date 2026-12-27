@@ -38,27 +38,36 @@ class ResumeAttachmentServiceTest {
         accountService.register("alice@example.com", "alice-password-123", "");
         accountService.register("bob@example.com", "bob-password-12345", "");
 
-        // 1. Upload 3 versions -> sequentially numbered 版本 1, 版本 2, 版本 3 regardless of filename
+        // 1. Upload 3 versions -> default name is upload date (YYYY-MM-DD), custom name supported
         var v1 = resumeService.upload("alice@example.com", "后端简历_秋招.pdf", "application/pdf", "%PDF-1.4 v1".getBytes(StandardCharsets.UTF_8));
-        var v2 = resumeService.upload("alice@example.com", "算法简历_精简.pdf", "application/pdf", "%PDF-1.4 v2".getBytes(StandardCharsets.UTF_8));
+        var v2 = resumeService.upload("alice@example.com", "算法简历_精简.pdf", "application/pdf", "%PDF-1.4 v2".getBytes(StandardCharsets.UTF_8), "算法定向版");
         var v3 = resumeService.upload("alice@example.com", "最新通用简历.docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "docx-v3".getBytes(StandardCharsets.UTF_8));
 
         assertThat(v1.versionNumber()).isEqualTo(1);
-        assertThat(v1.versionLabel()).isEqualTo("版本 1");
+        assertThat(v1.displayName()).matches("\\d{4}-\\d{2}-\\d{2}");
         assertThat(v2.versionNumber()).isEqualTo(2);
+        assertThat(v2.displayName()).isEqualTo("算法定向版");
         assertThat(v3.versionNumber()).isEqualTo(3);
         assertThat(resumeService.latestVersionId("alice@example.com")).contains(v3.id());
+
+        // Rename v1 to a custom name
+        var afterRename = resumeService.rename("alice@example.com", v1.id(), "后端通用简历");
+        assertThat(afterRename).filteredOn(item -> item.id().equals(v1.id()))
+            .extracting(ResumeAttachmentService.ResumeAttachmentView::displayName)
+            .containsExactly("后端通用简历");
 
         // Bob cannot access Alice's resume file
         assertThatThrownBy(() -> resumeService.loadFile("bob@example.com", v1.id()))
             .isInstanceOf(ResumeAttachmentService.ResumeNotFoundException.class);
 
-        // 2. Drag reorder: move v3 to first, v1 to second, v2 to third -> auto renumbered 1, 2, 3
+        // 2. Drag reorder preserves custom names while updating order and latest default
         var reordered = resumeService.reorder("alice@example.com", List.of(v3.id(), v1.id(), v2.id()));
         assertThat(reordered).extracting(ResumeAttachmentService.ResumeAttachmentView::id)
             .containsExactly(v3.id(), v1.id(), v2.id());
         assertThat(reordered).extracting(ResumeAttachmentService.ResumeAttachmentView::versionNumber)
             .containsExactly(1, 2, 3);
+        assertThat(reordered).extracting(ResumeAttachmentService.ResumeAttachmentView::displayName)
+            .containsExactly(v3.displayName(), "后端通用简历", "算法定向版");
         assertThat(resumeService.latestVersionId("alice@example.com")).contains(v2.id());
 
         // 3. New application without explicit resumeVersionId defaults to latest version (now v2)

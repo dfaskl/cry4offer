@@ -21,6 +21,8 @@ describe('application routes', () => {
   it('falls back only for unknown pages', () => {
     expect(resolveRequestedRoute('#/guide', '')).toBe('guide')
     expect(resolveRequestedRoute('#/offers', '')).toBe('offers')
+    expect(resolveRequestedRoute('#/resume-studio', '')).toBe('resume-studio')
+    expect(resolveRequestedRoute('#/resume-editor?version=rsv_1', '')).toBe('resume-editor?version=rsv_1')
     expect(resolveRequestedRoute('#/unknown', '')).toBe('home')
   })
 })

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onActivated, onMounted, ref } from 'vue'
+import { computed, nextTick, onActivated, onMounted, ref } from 'vue'
 import AppIcon from './AppIcon.vue'
 import { api } from './api'
 import { confirmDialog } from './modalDialogs'
@@ -11,6 +11,9 @@ const store = useJobTrackerStore()
 const fileInput = ref<HTMLInputElement | null>(null)
 const uploading = ref(false)
 const reordering = ref(false)
+const renamingId = ref('')
+const renameDraft = ref('')
+const savingRename = ref(false)
 const deletingId = ref('')
 const error = ref('')
 const message = ref('')
@@ -40,6 +43,10 @@ onActivated(() => {
     void store.refreshResumeAttachments()
   }
 })
+
+function itemTitle(item: ResumeAttachment) {
+  return item.displayName || item.versionLabel || item.createdAt.slice(0, 10) || '未命名简历'
+}
 
 function triggerUpload() {
   error.value = ''
@@ -87,11 +94,59 @@ async function handleFileSelect(event: Event) {
       body: formData,
     })
     store.setResumeAttachments(result.items || [])
-    message.value = `已上传为 ${result.item.versionLabel}，新建投递将默认使用该版本`
+    message.value = `已上传「${itemTitle(result.item)}」，新建投递将默认使用该简历（可随时点击编辑自定义名称）`
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : '上传简历附件失败'
   } finally {
     uploading.value = false
+  }
+}
+
+async function startRename(item: ResumeAttachment) {
+  if (store.readOnly.value || reordering.value || savingRename.value) return
+  error.value = ''
+  message.value = ''
+  renamingId.value = item.id
+  renameDraft.value = itemTitle(item)
+  await nextTick()
+  const input = document.querySelector<HTMLInputElement>(`[data-rename-input="${CSS.escape(item.id)}"]`)
+  input?.focus()
+  input?.select()
+}
+
+function cancelRename() {
+  if (savingRename.value) return
+  renamingId.value = ''
+  renameDraft.value = ''
+}
+
+async function commitRename(item: ResumeAttachment) {
+  if (savingRename.value) return
+  const nextName = renameDraft.value.trim()
+  if (!nextName) {
+    error.value = '简历名称不能为空'
+    return
+  }
+  if (nextName === itemTitle(item)) {
+    cancelRename()
+    return
+  }
+  savingRename.value = true
+  error.value = ''
+  message.value = ''
+  try {
+    const result = await api<{ items: ResumeAttachment[] }>(`/api/poc/resumes/${encodeURIComponent(item.id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ displayName: nextName }),
+    })
+    store.setResumeAttachments(result.items || [])
+    renamingId.value = ''
+    renameDraft.value = ''
+    message.value = `已重命名为「${nextName}」`
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : '重命名简历失败'
+  } finally {
+    savingRename.value = false
   }
 }
 
@@ -102,7 +157,6 @@ async function persistOrder(nextList: ResumeAttachment[], previousList: ResumeAt
   const optimistic = nextList.map((item, index) => ({
     ...item,
     versionNumber: index + 1,
-    versionLabel: `版本 ${index + 1}`,
   }))
   store.setResumeAttachments(optimistic)
   try {
@@ -111,7 +165,8 @@ async function persistOrder(nextList: ResumeAttachment[], previousList: ResumeAt
       body: JSON.stringify({ orderedIds: optimistic.map(item => item.id) }),
     })
     store.setResumeAttachments(result.items || optimistic)
-    message.value = '简历版本顺序已更新，版本号已自动重新编号'
+    const latest = store.latestResumeAttachment.value
+    message.value = latest ? `顺序已更新，当前默认最新简历为「${itemTitle(latest)}」` : '简历顺序已更新'
   } catch (cause) {
     store.setResumeAttachments(previousList)
     error.value = cause instanceof Error ? cause.message : '调整简历顺序失败'
@@ -121,7 +176,7 @@ async function persistOrder(nextList: ResumeAttachment[], previousList: ResumeAt
 }
 
 function onDragStart(id: string, event: DragEvent) {
-  if (reordering.value || uploading.value || store.readOnly.value) return
+  if (reordering.value || uploading.value || store.readOnly.value || renamingId.value === id) return
   draggingId.value = id
   if (event.dataTransfer) {
     event.dataTransfer.effectAllowed = 'move'
@@ -174,9 +229,10 @@ async function moveItem(index: number, delta: -1 | 1) {
 
 async function removeVersion(item: ResumeAttachment) {
   if (deletingId.value || reordering.value || store.readOnly.value) return
+  const name = itemTitle(item)
   const usedCount = usageCountById.value.get(item.id) || 0
-  const extraHint = usedCount > 0 ? `当前有 ${usedCount} 条投递记录标注了该版本，删除后这些记录将显示为“已删除版本”。` : '删除后其余版本会自动按顺序重新编号。'
-  const confirmed = await confirmDialog(`确认删除「${item.versionLabel}」（${item.originalFilename}）吗？${extraHint}`, {
+  const extraHint = usedCount > 0 ? `当前有 ${usedCount} 条投递记录标注了该简历，删除后这些记录将显示为“已删除简历”。` : ''
+  const confirmed = await confirmDialog(`确认删除「${name}」（${item.originalFilename}）吗？${extraHint}`, {
     title: '删除简历附件',
     confirmText: '确认删除',
     tone: 'danger',
@@ -190,7 +246,7 @@ async function removeVersion(item: ResumeAttachment) {
       method: 'DELETE',
     })
     store.setResumeAttachments(result.items || [])
-    message.value = `已删除 ${item.versionLabel}，其余版本号已同步更新`
+    message.value = `已删除「${name}」`
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : '删除简历附件失败'
   } finally {
@@ -200,17 +256,17 @@ async function removeVersion(item: ResumeAttachment) {
 </script>
 
 <template>
-  <section class="resume-attachments-panel" :class="{ 'is-compact': props.compact }" aria-label="简历附件版本管理">
+  <section class="resume-attachments-panel" :class="{ 'is-compact': props.compact }" aria-label="简历附件管理">
     <header class="ra-head">
       <div class="ra-title-group">
         <span class="ra-icon-badge" aria-hidden="true"><AppIcon name="paperclip" :size="15" /></span>
         <div>
           <h3>简历附件库</h3>
-          <p>按序号自动命名为版本 1、版本 2… 支持拖动调整顺序并自动更新版本号；新建投递默认关联最新版本。</p>
+          <p>默认以上传日期命名，支持随时自定义重命名；拖动可调整顺序，排在最后的将作为新建投递的默认最新简历。</p>
         </div>
       </div>
       <div class="ra-head-actions">
-        <span v-if="items.length" class="ra-count-pill">共 {{ items.length }} 个版本</span>
+        <span v-if="items.length" class="ra-count-pill">共 {{ items.length }} 份</span>
         <button
           v-if="!store.readOnly.value"
           type="button"
@@ -219,7 +275,7 @@ async function removeVersion(item: ResumeAttachment) {
           @click="triggerUpload"
         >
           <AppIcon name="upload" :size="14" />
-          <span>{{ uploading ? '正在上传…' : '上传新版本' }}</span>
+          <span>{{ uploading ? '正在上传…' : '上传简历' }}</span>
         </button>
         <input
           ref="fileInput"
@@ -242,7 +298,7 @@ async function removeVersion(item: ResumeAttachment) {
           'is-dragging': draggingId === item.id,
           'is-drag-over': dragOverId === item.id,
         }"
-        :draggable="!store.readOnly.value && !reordering"
+        :draggable="!store.readOnly.value && !reordering && renamingId !== item.id"
         @dragstart="onDragStart(item.id, $event)"
         @dragover="onDragOver(item.id, $event)"
         @dragleave="onDragLeave(item.id)"
@@ -252,19 +308,43 @@ async function removeVersion(item: ResumeAttachment) {
         <span
           v-if="!store.readOnly.value"
           class="ra-drag-handle"
-          title="拖动调整版本顺序"
+          title="拖动调整顺序"
           aria-hidden="true"
         >
           <AppIcon name="grip" :size="15" />
         </span>
 
-        <div class="ra-version-col">
-          <span class="ra-version-badge">{{ item.versionLabel }}</span>
-          <span v-if="item.id === latestId" class="ra-latest-tag">默认最新</span>
-        </div>
+        <div class="ra-main-col">
+          <form v-if="renamingId === item.id" class="ra-rename-form" @submit.prevent="commitRename(item)">
+            <input
+              v-model="renameDraft"
+              :data-rename-input="item.id"
+              class="ra-rename-input"
+              maxlength="80"
+              placeholder="输入简历名称"
+              :disabled="savingRename"
+              @keydown.esc.prevent="cancelRename"
+            >
+            <button type="submit" class="primary-action icon-button compact-icon" :disabled="savingRename" title="保存名称" aria-label="保存名称">
+              <AppIcon name="check" :size="14" />
+            </button>
+            <button type="button" class="secondary icon-button compact-icon" :disabled="savingRename" title="取消重命名" aria-label="取消重命名" @click="cancelRename">
+              <AppIcon name="close" :size="14" />
+            </button>
+          </form>
 
-        <div class="ra-meta-col">
-          <strong class="ra-filename" :title="item.originalFilename">{{ item.originalFilename }}</strong>
+          <div v-else class="ra-name-line">
+            <span
+              class="ra-name-badge"
+              :title="store.readOnly.value ? itemTitle(item) : `${itemTitle(item)}（双击可重命名）`"
+              @dblclick="startRename(item)"
+            >
+              {{ itemTitle(item) }}
+            </span>
+            <span v-if="item.id === latestId" class="ra-latest-tag">默认最新</span>
+            <span class="ra-filename" :title="item.originalFilename">{{ item.originalFilename }}</span>
+          </div>
+
           <div class="ra-submeta">
             <span>{{ formatSize(item.fileSize) }}</span>
             <span v-if="item.createdAt">{{ item.createdAt }}</span>
@@ -273,13 +353,24 @@ async function removeVersion(item: ResumeAttachment) {
         </div>
 
         <div class="ra-actions">
+          <button
+            v-if="!store.readOnly.value && renamingId !== item.id"
+            type="button"
+            class="secondary icon-button compact-icon"
+            :disabled="reordering || savingRename"
+            :aria-label="`重命名 ${itemTitle(item)}`"
+            title="自定义名称"
+            @click="startRename(item)"
+          >
+            <AppIcon name="edit" :size="14" />
+          </button>
           <a
             v-if="canInlinePreview(item)"
             class="secondary icon-button compact-icon"
             :href="previewUrl(item.id)"
             target="_blank"
             rel="noopener noreferrer"
-            :aria-label="`预览 ${item.versionLabel}`"
+            :aria-label="`预览 ${itemTitle(item)}`"
             title="在线预览"
           >
             <AppIcon name="eye" :size="14" />
@@ -287,7 +378,7 @@ async function removeVersion(item: ResumeAttachment) {
           <a
             class="secondary icon-button compact-icon"
             :href="downloadUrl(item.id)"
-            :aria-label="`下载 ${item.versionLabel}`"
+            :aria-label="`下载 ${itemTitle(item)}`"
             title="下载附件"
           >
             <AppIcon name="download" :size="14" />
@@ -297,8 +388,8 @@ async function removeVersion(item: ResumeAttachment) {
               type="button"
               class="secondary icon-button compact-icon"
               :disabled="reordering || index === 0"
-              aria-label="上移版本"
-              title="上移（版本号 -1）"
+              aria-label="上移"
+              title="上移"
               @click="moveItem(index, -1)"
             >
               <AppIcon name="arrow-up" :size="14" />
@@ -307,8 +398,8 @@ async function removeVersion(item: ResumeAttachment) {
               type="button"
               class="secondary icon-button compact-icon"
               :disabled="reordering || index === items.length - 1"
-              aria-label="下移版本"
-              title="下移（版本号 +1）"
+              aria-label="下移"
+              title="下移"
               @click="moveItem(index, 1)"
             >
               <AppIcon name="arrow-down" :size="14" />
@@ -319,8 +410,8 @@ async function removeVersion(item: ResumeAttachment) {
             type="button"
             class="danger-outline icon-button compact-icon"
             :disabled="reordering || deletingId === item.id"
-            :aria-label="`删除 ${item.versionLabel}`"
-            title="删除该版本"
+            :aria-label="`删除 ${itemTitle(item)}`"
+            title="删除该简历"
             @click="removeVersion(item)"
           >
             <AppIcon name="trash" :size="14" />
@@ -461,27 +552,35 @@ async function removeVersion(item: ResumeAttachment) {
   opacity: 1;
   color: var(--color-foreground);
 }
-.ra-version-col {
+.ra-main-col {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.ra-name-line {
   display: flex;
   align-items: center;
-  gap: 6px;
-  flex: none;
+  gap: 8px;
+  min-width: 0;
+  flex-wrap: wrap;
 }
-.ra-version-badge {
+.ra-name-badge {
   display: inline-flex;
   align-items: center;
-  justify-content: center;
-  min-width: 62px;
-  padding: 4px 10px;
+  max-width: 100%;
+  padding: 3px 10px;
   border-radius: 999px;
   background: var(--color-card);
   border: 1px solid var(--color-border);
   color: var(--color-foreground);
   font-size: 12.5px;
   font-weight: 700;
-  font-variant-numeric: tabular-nums;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
-.ra-row.is-latest .ra-version-badge {
+.ra-row.is-latest .ra-name-badge {
   background: var(--color-primary);
   border-color: var(--color-primary);
   color: var(--color-primary-foreground, #fff);
@@ -494,20 +593,38 @@ async function removeVersion(item: ResumeAttachment) {
   font-size: 11px;
   font-weight: 650;
   white-space: nowrap;
-}
-.ra-meta-col {
-  display: grid;
-  gap: 2px;
-  min-width: 0;
-  flex: 1 1 auto;
+  flex: none;
 }
 .ra-filename {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--color-foreground);
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--color-muted-foreground);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  min-width: 0;
+}
+.ra-rename-form {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.ra-rename-input {
+  flex: 1 1 180px;
+  min-width: 0;
+  max-width: 320px;
+  height: 32px;
+  padding: 0 10px;
+  font-size: 13px;
+}
+.ra-rename-form .icon-button {
+  display: inline-grid;
+  place-items: center;
+  width: 30px;
+  min-width: 30px;
+  height: 30px;
+  min-height: 30px;
+  padding: 0;
 }
 .ra-submeta {
   display: flex;
