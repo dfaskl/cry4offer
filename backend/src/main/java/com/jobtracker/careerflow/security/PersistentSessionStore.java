@@ -107,47 +107,55 @@ public class PersistentSessionStore {
 
     public Optional<String> verifyEmail(String token) throws Exception {
         if (!isEnabled() || !validToken(token)) return Optional.empty();
+        String hash = tokenHash(token);
         try (Connection connection = openConnection()) {
-            connection.setAutoCommit(false);
-            try {
-                long userId;
-                String email;
-                try (PreparedStatement select = connection.prepareStatement(
-                    "SELECT u.id,u.email FROM sessions s JOIN users u ON u.id=s.user_id "
-                        + "WHERE s.token_hash=? AND s.expires_at>NOW() AND u.disabled_at IS NULL"
-                )) {
-                    select.setString(1, tokenHash(token));
-                    try (ResultSet result = select.executeQuery()) {
-                        if (!result.next()) {
-                            connection.setAutoCommit(true);
-                            return Optional.empty();
-                        }
-                        userId = result.getLong(1);
-                        email = result.getString(2);
+            long userId;
+            String email;
+            boolean needsActivityTouch;
+            try (PreparedStatement select = connection.prepareStatement(
+                "SELECT u.id,u.email,"
+                    + "CASE WHEN s.last_active_at<=NOW()-(? || ' seconds')::interval THEN 1 ELSE 0 END "
+                    + "FROM sessions s JOIN users u ON u.id=s.user_id "
+                    + "WHERE s.token_hash=? AND s.expires_at>NOW() AND u.disabled_at IS NULL"
+            )) {
+                select.setInt(1, ACTIVITY_UPDATE_INTERVAL_SECONDS);
+                select.setString(2, hash);
+                try (ResultSet result = select.executeQuery()) {
+                    if (!result.next()) {
+                        return Optional.empty();
                     }
+                    userId = result.getLong(1);
+                    email = result.getString(2);
+                    needsActivityTouch = result.getInt(3) != 0;
                 }
-                try (PreparedStatement updateSession = connection.prepareStatement(
-                    "UPDATE sessions SET last_active_at=NOW() WHERE token_hash=? "
-                        + "AND last_active_at<=NOW()-(? || ' seconds')::interval"
-                )) {
-                    updateSession.setString(1, tokenHash(token));
-                    updateSession.setInt(2, ACTIVITY_UPDATE_INTERVAL_SECONDS);
-                    updateSession.executeUpdate();
-                }
-                try (PreparedStatement updateUser = connection.prepareStatement(
-                    "UPDATE users SET last_active_at=NOW() WHERE id=? "
-                        + "AND last_active_at<=NOW()-(? || ' seconds')::interval"
-                )) {
-                    updateUser.setLong(1, userId);
-                    updateUser.setInt(2, ACTIVITY_UPDATE_INTERVAL_SECONDS);
-                    updateUser.executeUpdate();
-                }
-                connection.commit();
-                return Optional.of(email);
-            } catch (Exception exception) {
-                rollbackPreservingOriginal(connection, exception);
-                throw exception;
             }
+            if (needsActivityTouch) {
+                touchActivityBestEffort(connection, hash, userId);
+            }
+            return Optional.of(email);
+        }
+    }
+
+    private void touchActivityBestEffort(Connection connection, String tokenHash, long userId) {
+        try {
+            try (PreparedStatement updateSession = connection.prepareStatement(
+                "UPDATE sessions SET last_active_at=NOW() WHERE token_hash=? "
+                    + "AND last_active_at<=NOW()-(? || ' seconds')::interval"
+            )) {
+                updateSession.setString(1, tokenHash);
+                updateSession.setInt(2, ACTIVITY_UPDATE_INTERVAL_SECONDS);
+                updateSession.executeUpdate();
+            }
+            try (PreparedStatement updateUser = connection.prepareStatement(
+                "UPDATE users SET last_active_at=NOW() WHERE id=? "
+                    + "AND last_active_at<=NOW()-(? || ' seconds')::interval"
+            )) {
+                updateUser.setLong(1, userId);
+                updateUser.setInt(2, ACTIVITY_UPDATE_INTERVAL_SECONDS);
+                updateUser.executeUpdate();
+            }
+        } catch (Exception ignored) {
+            // Activity timestamps are non-critical telemetry; never fail authenticated requests under SQLite contention.
         }
     }
 

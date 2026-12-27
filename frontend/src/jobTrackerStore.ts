@@ -49,7 +49,9 @@ const latestResumeAttachment = computed(() =>
 )
 const studioVersions = ref<ResumeVersion[]>([])
 const studioVersionsLoaded = ref(false)
+const studioTemplatesLoaded = ref(false)
 const studioTemplateOverrides = ref<ResumeTemplateRecord[]>([])
+let lastStudioRefreshAt = 0
 const effectiveStudioTemplates = computed<ResumeTemplate[]>(() => mergeEffectiveTemplates(studioTemplateOverrides.value))
 function findStudioTemplate(id: string): ResumeTemplate | undefined {
   return effectiveStudioTemplates.value.find(item => item.id === id)
@@ -91,7 +93,9 @@ function clearLocalSession() {
   resumeAttachmentsLoaded.value = false
   studioVersions.value = []
   studioVersionsLoaded.value = false
+  studioTemplatesLoaded.value = false
   studioTemplateOverrides.value = []
+  lastStudioRefreshAt = 0
   applicationDetailRequest.value = { applicationId: '', sequence: applicationDetailRequest.value.sequence + 1 }
   error.value = ''
 }
@@ -251,6 +255,7 @@ function setStudioVersions(items: ResumeVersion[]) {
 
 function setStudioTemplateOverrides(items: ResumeTemplateRecord[]) {
   studioTemplateOverrides.value = [...items]
+  studioTemplatesLoaded.value = true
 }
 
 function upsertStudioVersion(item: ResumeVersion) {
@@ -260,25 +265,45 @@ function upsertStudioVersion(item: ResumeVersion) {
 }
 
 function refreshStudioVersions(force = false) {
-  if (!force && studioFetchPromise) return studioFetchPromise
+  if (studioFetchPromise) {
+    // Reuse in-flight request to avoid firing duplicate concurrent SQLite bursts on mount + activate + focus
+    if (!force || Date.now() - lastStudioRefreshAt < 400) return studioFetchPromise
+  }
   const generation = sessionGeneration
   const requestId = ++studioRequestId
+  lastStudioRefreshAt = Date.now()
   let request!: Promise<void>
   request = (async () => {
     try {
-      const [verResult, tplResult] = await Promise.all([
+      const [verSettled, tplSettled] = await Promise.allSettled([
         api<{ items: ResumeVersion[] }>('/api/poc/resume-studio/versions'),
-        api<{ items: ResumeTemplateRecord[] }>('/api/poc/resume-studio/templates').catch(() => ({ items: [] })),
+        api<{ items: ResumeTemplateRecord[] }>('/api/poc/resume-studio/templates'),
       ])
-      if (generation === sessionGeneration && requestId === studioRequestId) {
-        setStudioVersions(Array.isArray(verResult.items) ? verResult.items : [])
-        setStudioTemplateOverrides(Array.isArray(tplResult.items) ? tplResult.items : [])
-      }
-    } catch (cause) {
-      if (cause instanceof ApiError && cause.status === 401 && generation === sessionGeneration && requestId === studioRequestId) {
+      if (generation !== sessionGeneration || requestId !== studioRequestId) return
+
+      const unauthorized = [verSettled, tplSettled].some(
+        r => r.status === 'rejected' && r.reason instanceof ApiError && r.reason.status === 401
+      )
+      if (unauthorized) {
         studioVersions.value = []
         studioVersionsLoaded.value = false
+        studioTemplatesLoaded.value = false
         studioTemplateOverrides.value = []
+        return
+      }
+
+      if (verSettled.status === 'fulfilled') {
+        setStudioVersions(Array.isArray(verSettled.value.items) ? verSettled.value.items : [])
+      }
+      if (tplSettled.status === 'fulfilled') {
+        setStudioTemplateOverrides(Array.isArray(tplSettled.value.items) ? tplSettled.value.items : [])
+      } else if (!studioTemplatesLoaded.value) {
+        // Retry once quietly if initial template load hit a transient error, never wiping existing data
+        window.setTimeout(() => {
+          if (generation === sessionGeneration && !studioTemplatesLoaded.value && user.value) {
+            void refreshStudioVersions(true)
+          }
+        }, 700)
       }
     } finally {
       if (studioFetchPromise === request) studioFetchPromise = null

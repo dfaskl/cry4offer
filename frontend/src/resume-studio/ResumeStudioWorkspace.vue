@@ -578,20 +578,31 @@ function jumpToApplication(appId: string) {
   window.location.hash = `/applications?application=${encodeURIComponent(appId)}`
 }
 
+let lastFocusRefreshAt = 0
 function handleWindowFocus() {
-  if (store.user.value) void store.refreshStudioVersions(true)
+  const now = Date.now()
+  if (store.user.value && now - lastFocusRefreshAt >= 800) {
+    lastFocusRefreshAt = now
+    void store.refreshStudioVersions(true)
+  }
 }
 
 onMounted(async () => {
+  lastFocusRefreshAt = Date.now()
   await store.refreshStudioVersions(true)
   unsubscribeSync = subscribeResumeStudioUpdates(() => {
+    lastFocusRefreshAt = Date.now()
     void store.refreshStudioVersions(true)
   })
   window.addEventListener('focus', handleWindowFocus)
 })
 
 onActivated(() => {
-  void store.refreshStudioVersions(true)
+  const now = Date.now()
+  if (now - lastFocusRefreshAt >= 800) {
+    lastFocusRefreshAt = now
+    void store.refreshStudioVersions(true)
+  }
 })
 
 onBeforeUnmount(() => {
