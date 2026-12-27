@@ -8,7 +8,7 @@ import { findUnlinkedOfferApplications, type OfferRecord } from './offerCalculat
 import { useJobTrackerStore } from './jobTrackerStore'
 import { api } from './api'
 
-type Page = 'home' | 'applications' | 'calendar' | 'mail' | 'stats' | 'interview-summary' | 'offers' | 'resume-studio' | 'profile' | 'admin' | 'guide'
+type Page = 'home' | 'applications' | 'calendar' | 'mail' | 'stats' | 'interview-summary' | 'offers' | 'profile' | 'admin' | 'guide'
 
 const pages: { id: Page; label: string; icon: string }[] = [
   { id: 'home', label: '首页', icon: 'home' },
@@ -18,7 +18,6 @@ const pages: { id: Page; label: string; icon: string }[] = [
   { id: 'stats', label: '统计', icon: 'stats' },
   { id: 'interview-summary', label: '面试总结', icon: 'file-text' },
   { id: 'offers', label: 'Offer 对比', icon: 'award' },
-  { id: 'resume-studio', label: '简历工作台', icon: 'book-open' },
   { id: 'admin', label: '管理员', icon: 'shield' },
 ]
 
@@ -30,7 +29,6 @@ const pageComponents: Record<Page, Component> = {
   stats: defineAsyncComponent(() => import('./ProductAnalytics.vue')),
   'interview-summary': defineAsyncComponent(() => import('./ProductInterviewSummary.vue')),
   offers: defineAsyncComponent(() => import('./ProductOfferComparison.vue')),
-  'resume-studio': defineAsyncComponent(() => import('./resume-studio/ResumeStudioWorkspace.vue')),
   profile: defineAsyncComponent(() => import('./ProductSettingsWorkspace.vue')),
   admin: defineAsyncComponent(() => import('./AdminDashboard.vue')),
   guide: defineAsyncComponent(() => import('./UserGuide.vue')),

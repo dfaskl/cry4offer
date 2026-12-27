@@ -136,7 +136,6 @@ function onGlobalKeydown(event: KeyboardEvent) {
 onMounted(() => {
   void loadCompanyLinks()
   if (store.user.value && !store.resumeAttachmentsLoaded.value) void store.refreshResumeAttachments()
-  if (store.user.value && !store.studioVersionsLoaded.value) void store.refreshStudioVersions()
   window.addEventListener('keydown', onGlobalKeydown)
 })
 onActivated(() => {
@@ -146,7 +145,6 @@ onActivated(() => {
   void loadCompanyLinks()
   if (store.user.value) {
     void store.refreshResumeAttachments()
-    void store.refreshStudioVersions()
   }
 })
 function stopApplicationView() {
@@ -460,74 +458,35 @@ function officialUrl(item:JobApplication){return configuredOfficialUrl(item)||'h
 function localParts(date=new Date()){const pad=(v:number)=>String(v).padStart(2,'0');return date.getFullYear()+'-'+pad(date.getMonth()+1)+'-'+pad(date.getDate())+'T'+pad(date.getHours())+':'+pad(date.getMinutes())}
 function today(){return localParts().slice(0,10)}
 const resumeById = computed(() => new Map(store.resumeAttachments.value.map(item => [item.id, item])))
-const studioVersionById = computed(() => new Map(store.studioVersions.value.map(item => [item.id, item])))
-type ResolvedResumeRef = { kind: 'studio-version' | 'studio-template' | 'attachment'; id: string; label: string; tooltip: string }
-function resolveResumeRef(idValue: unknown): ResolvedResumeRef | null {
-  const id = String(idValue || '').trim()
-  if (!id) return null
-  const studioVer = studioVersionById.value.get(id)
-  if (studioVer) {
-    return { kind: 'studio-version', id, label: studioVer.name, tooltip: `简历工作台定制版 · ${studioVer.company || studioVer.position || studioVer.name}` }
-  }
-  const tpl = store.findStudioTemplate(id)
-  if (tpl) {
-    return { kind: 'studio-template', id, label: `${tpl.name}（母版）`, tooltip: `简历工作台母版 · ${tpl.defaultTitle}` }
-  }
-  const att = resumeById.value.get(id)
-  if (att) {
-    return { kind: 'attachment', id, label: att.displayName || att.versionLabel, tooltip: att.originalFilename }
-  }
-  return null
-}
 const resumeSelectOptions = computed(() => {
-  const options: { value: string; label: string }[] = []
-  for (const ver of store.studioVersions.value) {
-    const suffix = [ver.company, ver.position].filter(Boolean).join(' · ')
-    options.push({
-      value: ver.id,
-      label: `〔定制版〕${ver.name}${suffix ? `（${suffix}）` : ''}`,
-    })
-  }
-  for (const tpl of store.effectiveStudioTemplates.value) {
-    options.push({
-      value: tpl.id,
-      label: `〔母版〕${tpl.name}`,
-    })
-  }
   const latestId = store.latestResumeAttachment.value?.id || ''
-  const orderedAtts = [...store.resumeAttachments.value].sort((a, b) => b.versionNumber - a.versionNumber)
-  for (const item of orderedAtts) {
+  const ordered = [...store.resumeAttachments.value].sort((a, b) => b.versionNumber - a.versionNumber)
+  const options = ordered.map(item => {
     const name = item.displayName || item.versionLabel
-    options.push({
+    return {
       value: item.id,
-      label: `〔附件〕${name}${item.id === latestId ? '（最新）' : ''} · ${item.originalFilename}`,
-    })
-  }
+      label: `${name}${item.id === latestId ? '（最新）' : ''} · ${item.originalFilename}`,
+    }
+  })
   const currentId = String(form.resumeVersionId || '').trim()
-  if (currentId && !resolveResumeRef(currentId)) {
+  if (currentId && !resumeById.value.has(currentId)) {
     options.unshift({ value: currentId, label: '已删除简历（可重新选择）' })
   }
   options.push({ value: '', label: '不标注简历' })
   return options
 })
 function resumeInfo(item: JobApplication) {
-  return resolveResumeRef(item.resumeVersionId)
+  const id = String(item.resumeVersionId || '').trim()
+  return id ? resumeById.value.get(id) || null : null
 }
 function resumeBadgeLabel(item: JobApplication) {
   const id = String(item.resumeVersionId || '').trim()
   if (!id) return ''
-  const resolved = resolveResumeRef(id)
-  return resolved ? resolved.label : '已删除简历'
+  const found = resumeById.value.get(id)
+  return found ? (found.displayName || found.versionLabel) : '已删除简历'
 }
 function resumePreviewUrl(id: unknown) {
   return `/api/poc/resumes/${encodeURIComponent(String(id || ''))}/file`
-}
-function openStudioVersion(id: unknown) {
-  const cleanId = String(id || '').trim()
-  if (!cleanId) return
-  const paramKey = cleanId.startsWith('tpl:') ? 'template' : 'version'
-  const url = `${window.location.pathname}${window.location.search}#/resume-editor?${paramKey}=${encodeURIComponent(cleanId)}`
-  window.open(url, '_blank', 'noopener')
 }
 
 function emptyApplication(){return {company:'',position:'',city:'',channel:'官网',appliedDate:today(),stage:'已投递',status:'等待结果',notes:'',resumeVersionId:store.latestResumeAttachment.value?.id||''}}
@@ -782,7 +741,7 @@ async function removeEvent(item:JobEvent){
           <div class="kanban-card-tags">
             <small v-if="String(row.item.city||'').trim()">{{ row.item.city }}</small>
             <small v-if="String(row.item.channel||'').trim()">{{ row.item.channel }}</small>
-            <small v-if="resumeBadgeLabel(row.item)" class="resume-version-pill" :title="resumeInfo(row.item)?.tooltip || '简历版本'">简历 · {{ resumeBadgeLabel(row.item) }}</small>
+            <small v-if="resumeBadgeLabel(row.item)" class="resume-version-pill" :title="resumeInfo(row.item)?.originalFilename || '简历版本'">简历 · {{ resumeBadgeLabel(row.item) }}</small>
             <em v-if="row.health" :class="`health-${row.health?.tone}`">{{ row.health?.label }} · {{ row.health?.days }}天</em>
           </div>
           <div v-if="row.nodes.length" class="kanban-card-foot">
@@ -804,7 +763,7 @@ async function removeEvent(item:JobEvent){
           <span class="position">{{text(row.item.position,'未填写岗位')}}</span>
           <small v-if="String(row.item.city||'').trim()">{{row.item.city}}</small>
           <small v-if="String(row.item.channel||'').trim()">{{row.item.channel}}</small>
-          <small v-if="resumeBadgeLabel(row.item)" class="resume-version-pill" :title="resumeInfo(row.item)?.tooltip || '简历版本'">简历 · {{ resumeBadgeLabel(row.item) }}</small>
+          <small v-if="resumeBadgeLabel(row.item)" class="resume-version-pill" :title="resumeInfo(row.item)?.originalFilename || '简历版本'">简历 · {{ resumeBadgeLabel(row.item) }}</small>
         </div>
         <em v-if="row.health" :class="`health-${row.health?.tone}`">{{row.health?.label}} · {{row.health?.days}}天</em>
         <span v-if="String(row.item.notes||'').trim()" class="application-note" :title="text(row.item.notes)">{{text(row.item.notes)}}</span>
@@ -853,7 +812,7 @@ async function removeEvent(item:JobEvent){
     </div>
     <div class="detail-scroll">
     <h3 class="section-heading">基本信息</h3>
-    <div class="basic-info"><div><strong>投递日期</strong><span>{{text(selected.appliedDate)}}</span><strong>投递渠道</strong><span>{{text(selected.channel)}}</span><strong>投递简历</strong><button v-if="resumeInfo(selected) && resumeInfo(selected)?.kind !== 'attachment'" type="button" class="resume-detail-link" :title="resumeInfo(selected)?.tooltip" @click="openStudioVersion(selected.resumeVersionId)">{{ resumeInfo(selected)?.label }}<AppIcon name="external-link" :size="12" /></button><a v-else-if="resumeInfo(selected)" class="resume-detail-link" :href="resumePreviewUrl(selected.resumeVersionId)" target="_blank" rel="noopener noreferrer" :title="resumeInfo(selected)?.tooltip">{{ resumeInfo(selected)?.label }}<AppIcon name="external-link" :size="12" /></a><span v-else-if="selected.resumeVersionId">已删除简历</span><span v-else>未标注</span></div><p v-if="String(selected.notes||'').trim()"><b>备注</b>{{selected.notes}}</p></div>
+    <div class="basic-info"><div><strong>投递日期</strong><span>{{text(selected.appliedDate)}}</span><strong>投递渠道</strong><span>{{text(selected.channel)}}</span><strong>投递简历</strong><a v-if="resumeInfo(selected)" class="resume-detail-link" :href="resumePreviewUrl(selected.resumeVersionId)" target="_blank" rel="noopener noreferrer" :title="resumeInfo(selected)?.originalFilename">{{ resumeInfo(selected)?.displayName || resumeInfo(selected)?.versionLabel }}<AppIcon name="external-link" :size="12" /></a><span v-else-if="selected.resumeVersionId">已删除简历</span><span v-else>未标注</span></div><p v-if="String(selected.notes||'').trim()"><b>备注</b>{{selected.notes}}</p></div>
     <h3 class="section-heading">安排记录</h3>
     <div v-if="selectedEvents.length" class="event-records">
       <article v-for="item in selectedEvents" :key="item.id" class="event-record">

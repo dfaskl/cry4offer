@@ -1,11 +1,5 @@
 import { computed, ref } from 'vue'
 import { api, ApiError, clearApiCache, setUnauthorizedHandler } from './api'
-import {
-  mergeEffectiveTemplates,
-  type ResumeTemplateRecord,
-  type ResumeVersion,
-} from './resume-studio/resumeStudioApi'
-import type { ResumeTemplate } from './resume-studio/builtinTemplates'
 
 export type User = { id: string; email: string; displayName?: string; avatar?: string }
 export type JobApplication = Record<string, unknown> & {
@@ -47,15 +41,6 @@ const resumeAttachmentsLoaded = ref(false)
 const latestResumeAttachment = computed(() =>
   resumeAttachments.value.length ? resumeAttachments.value[resumeAttachments.value.length - 1] : null
 )
-const studioVersions = ref<ResumeVersion[]>([])
-const studioVersionsLoaded = ref(false)
-const studioTemplatesLoaded = ref(false)
-const studioTemplateOverrides = ref<ResumeTemplateRecord[]>([])
-let lastStudioRefreshAt = 0
-const effectiveStudioTemplates = computed<ResumeTemplate[]>(() => mergeEffectiveTemplates(studioTemplateOverrides.value))
-function findStudioTemplate(id: string): ResumeTemplate | undefined {
-  return effectiveStudioTemplates.value.find(item => item.id === id)
-}
 const newApplicationRequest = ref(0)
 const applicationDetailRequest = ref({ applicationId: '', sequence: 0 })
 let refreshPromise: Promise<void> | null = null
@@ -65,8 +50,6 @@ let mailInboxSyncPromise: Promise<void> | null = null
 let mailInboxRequestId = 0
 let resumeFetchPromise: Promise<void> | null = null
 let resumeRequestId = 0
-let studioFetchPromise: Promise<void> | null = null
-let studioRequestId = 0
 let sessionGeneration = 0
 
 function resetSessionRequests() {
@@ -74,13 +57,11 @@ function resetSessionRequests() {
   refreshRequestId += 1
   mailInboxRequestId += 1
   resumeRequestId += 1
-  studioRequestId += 1
   loading.value = false
   refreshPromise = null
   mailInboxReadPromise = null
   mailInboxSyncPromise = null
   resumeFetchPromise = null
-  studioFetchPromise = null
 }
 
 function clearLocalSession() {
@@ -91,11 +72,6 @@ function clearLocalSession() {
   mailInbox.value = { accounts: [], messages: [], pendingCount: 0 }
   resumeAttachments.value = []
   resumeAttachmentsLoaded.value = false
-  studioVersions.value = []
-  studioVersionsLoaded.value = false
-  studioTemplatesLoaded.value = false
-  studioTemplateOverrides.value = []
-  lastStudioRefreshAt = 0
   applicationDetailRequest.value = { applicationId: '', sequence: applicationDetailRequest.value.sequence + 1 }
   error.value = ''
 }
@@ -123,9 +99,6 @@ function refresh(throwOnError = false, reportError = true, showLocalLoading = tr
       error.value = ''
       if (result.user && !resumeAttachmentsLoaded.value) {
         void refreshResumeAttachments()
-      }
-      if (result.user && !studioVersionsLoaded.value) {
-        void refreshStudioVersions()
       }
     } catch (cause) {
       if (generation !== sessionGeneration || requestId !== refreshRequestId) return
@@ -248,71 +221,6 @@ function refreshResumeAttachments(force = false) {
   return request
 }
 
-function setStudioVersions(items: ResumeVersion[]) {
-  studioVersions.value = [...items].sort((a, b) => (b.updatedAtMillis || 0) - (a.updatedAtMillis || 0))
-  studioVersionsLoaded.value = true
-}
-
-function setStudioTemplateOverrides(items: ResumeTemplateRecord[]) {
-  studioTemplateOverrides.value = [...items]
-  studioTemplatesLoaded.value = true
-}
-
-function upsertStudioVersion(item: ResumeVersion) {
-  const next = studioVersions.value.filter(existing => existing.id !== item.id)
-  next.unshift(item)
-  setStudioVersions(next)
-}
-
-function refreshStudioVersions(force = false) {
-  if (studioFetchPromise) {
-    // Reuse in-flight request to avoid firing duplicate concurrent SQLite bursts on mount + activate + focus
-    if (!force || Date.now() - lastStudioRefreshAt < 400) return studioFetchPromise
-  }
-  const generation = sessionGeneration
-  const requestId = ++studioRequestId
-  lastStudioRefreshAt = Date.now()
-  let request!: Promise<void>
-  request = (async () => {
-    try {
-      const [verSettled, tplSettled] = await Promise.allSettled([
-        api<{ items: ResumeVersion[] }>('/api/poc/resume-studio/versions'),
-        api<{ items: ResumeTemplateRecord[] }>('/api/poc/resume-studio/templates'),
-      ])
-      if (generation !== sessionGeneration || requestId !== studioRequestId) return
-
-      const unauthorized = [verSettled, tplSettled].some(
-        r => r.status === 'rejected' && r.reason instanceof ApiError && r.reason.status === 401
-      )
-      if (unauthorized) {
-        studioVersions.value = []
-        studioVersionsLoaded.value = false
-        studioTemplatesLoaded.value = false
-        studioTemplateOverrides.value = []
-        return
-      }
-
-      if (verSettled.status === 'fulfilled') {
-        setStudioVersions(Array.isArray(verSettled.value.items) ? verSettled.value.items : [])
-      }
-      if (tplSettled.status === 'fulfilled') {
-        setStudioTemplateOverrides(Array.isArray(tplSettled.value.items) ? tplSettled.value.items : [])
-      } else if (!studioTemplatesLoaded.value) {
-        // Retry once quietly if initial template load hit a transient error, never wiping existing data
-        window.setTimeout(() => {
-          if (generation === sessionGeneration && !studioTemplatesLoaded.value && user.value) {
-            void refreshStudioVersions(true)
-          }
-        }, 700)
-      }
-    } finally {
-      if (studioFetchPromise === request) studioFetchPromise = null
-    }
-  })()
-  studioFetchPromise = request
-  return request
-}
-
 export function useJobTrackerStore() {
-  return { user, data, applications, events, initialized, loading, error, readOnly, mailInbox, pendingMailCount, refreshMailInbox, resumeAttachments, resumeAttachmentsLoaded, latestResumeAttachment, refreshResumeAttachments, setResumeAttachments, studioVersions, studioVersionsLoaded, studioTemplateOverrides, effectiveStudioTemplates, findStudioTemplate, setStudioTemplateOverrides, refreshStudioVersions, setStudioVersions, upsertStudioVersion, newApplicationRequest, requestNewApplication, applicationDetailRequest, requestApplicationDetail, setUser, initialize, refresh, login, register, logout }
+  return { user, data, applications, events, initialized, loading, error, readOnly, mailInbox, pendingMailCount, refreshMailInbox, resumeAttachments, resumeAttachmentsLoaded, latestResumeAttachment, refreshResumeAttachments, setResumeAttachments, newApplicationRequest, requestNewApplication, applicationDetailRequest, requestApplicationDetail, setUser, initialize, refresh, login, register, logout }
 }

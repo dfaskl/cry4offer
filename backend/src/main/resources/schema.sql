@@ -175,33 +175,3 @@ CREATE TABLE IF NOT EXISTS resume_attachments (
   created_at BIGINT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS resume_attachments_user_ver_idx ON resume_attachments(user_id, version_number);
-
-CREATE TABLE IF NOT EXISTS resume_studio_versions (
-  id TEXT PRIMARY KEY,
-  user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  name TEXT NOT NULL,
-  base_template_id TEXT NOT NULL,
-  company TEXT NOT NULL DEFAULT '',
-  position TEXT NOT NULL DEFAULT '',
-  jd_text TEXT NOT NULL DEFAULT '',
-  sheet_html TEXT NOT NULL,
-  notes TEXT NOT NULL DEFAULT '',
-  linked_application_id TEXT NOT NULL DEFAULT '',
-  created_at BIGINT NOT NULL,
-  updated_at BIGINT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS resume_studio_versions_user_updated_idx ON resume_studio_versions(user_id, updated_at DESC);
-
-CREATE TABLE IF NOT EXISTS resume_studio_templates (
-  id TEXT NOT NULL,
-  user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  name TEXT NOT NULL,
-  category TEXT NOT NULL DEFAULT '自定义母版',
-  default_title TEXT NOT NULL DEFAULT '',
-  sheet_html TEXT NOT NULL,
-  is_override BOOLEAN NOT NULL DEFAULT FALSE,
-  created_at BIGINT NOT NULL,
-  updated_at BIGINT NOT NULL,
-  PRIMARY KEY (user_id, id)
-);
-CREATE INDEX IF NOT EXISTS resume_studio_templates_user_updated_idx ON resume_studio_templates(user_id, updated_at DESC);
