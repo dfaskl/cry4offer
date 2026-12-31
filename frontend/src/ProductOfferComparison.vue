@@ -36,7 +36,9 @@ const showWeights = ref(false)
 const editorOpen = ref(false)
 const editingId = ref('')
 const modalError = ref('')
-const aiPanelOpen = ref(true)
+const aiPanelOpen = ref(false)
+const moreCompOpen = ref(false)
+const subjectiveOpen = ref(false)
 const offerSourceText = ref('')
 const selectedMailId = ref('')
 const recognizing = ref(false)
@@ -151,6 +153,53 @@ function displayScore(offerId: string) {
 }
 
 const draftMetrics = computed(() => calculateBaseMetrics(draft))
+const draftHasMultiYearSignOn = computed(() => (draft.signOnBonus || 0) > 0 && (draft.signOnYears || 1) > 1)
+
+function hasExtraCompensation(offer: Pick<OfferRecord, 'signOnBonus' | 'signOnYears' | 'equityAnnual' | 'insuranceRate' | 'probationRate'>) {
+  return Boolean(
+    (offer.signOnBonus || 0) > 0
+    || (offer.equityAnnual || 0) > 0
+    || (offer.insuranceRate ?? 22) !== 22
+    || (offer.probationRate ?? 100) !== 100
+  )
+}
+
+function hasCustomSubjective(offer: Pick<OfferRecord, 'scores' | 'pros' | 'cons'>) {
+  const scores = offer.scores || { growth: 7, wlb: 7, city: 7, team: 7 }
+  return Boolean(
+    offer.pros?.trim()
+    || offer.cons?.trim()
+    || scores.growth !== 7
+    || scores.wlb !== 7
+    || scores.city !== 7
+    || scores.team !== 7
+  )
+}
+
+const moreCompSummary = computed(() => {
+  const parts: string[] = []
+  if (draft.signOnBonus > 0) parts.push(`签字费 ${formatWan(draft.signOnBonus)}`)
+  if (draft.equityAnnual > 0) parts.push(`股票 ${formatWan(draft.equityAnnual)}/年`)
+  parts.push(`五险一金 ${draft.insuranceRate}%`)
+  if (draft.probationRate < 100) parts.push(`试用期 ${draft.probationRate}%`)
+  return parts.join(' · ')
+})
+
+const subjectiveSummary = computed(() =>
+  `成长 ${draft.scores.growth} · WLB ${draft.scores.wlb} · 城市 ${draft.scores.city} · 团队 ${draft.scores.team}`
+)
+
+const matrixHasBonus = computed(() => selectedOffers.value.some(item => (item.bonusAnnual || 0) > 0))
+const matrixHasSubsidy = computed(() => selectedOffers.value.some(item => (item.subsidyMonthly || 0) > 0))
+const matrixHasSignOn = computed(() => selectedOffers.value.some(item => (item.signOnBonus || 0) > 0))
+const matrixHasEquity = computed(() => selectedOffers.value.some(item => (item.equityAnnual || 0) > 0))
+const matrixShowFirstYear = computed(() => selectedOffers.value.some(item => (item.signOnBonus || 0) > 0 && (item.signOnYears || 1) > 1))
+const matrixHasHourly = computed(() => selectedOffers.value.some(item => Boolean(comparedMetrics.value.get(item.id)?.estimatedHourlyNet)))
+const matrixHasProbationDiscount = computed(() => selectedOffers.value.some(item => (item.probationRate ?? 100) < 100))
+const matrixHasPros = computed(() => selectedOffers.value.some(item => Boolean(item.pros?.trim())))
+const matrixHasCons = computed(() => selectedOffers.value.some(item => Boolean(item.cons?.trim())))
+const matrixHasNotes = computed(() => selectedOffers.value.some(item => Boolean(item.notes?.trim())))
+const matrixHasQualitative = computed(() => matrixHasPros.value || matrixHasCons.value || matrixHasNotes.value)
 
 const bestFirstYear = computed(() => {
   if (selectedOffers.value.length < 2) return 0
@@ -300,16 +349,16 @@ async function recognizeOfferEmail() {
     if (typeof extracted.baseMonthly === 'number' && Number.isFinite(extracted.baseMonthly)) { draft.baseMonthly = extracted.baseMonthly; filled.push('月薪') }
     if (typeof extracted.months === 'number' && Number.isFinite(extracted.months)) { draft.months = extracted.months; filled.push('薪资月数') }
     if (typeof extracted.bonusAnnual === 'number' && Number.isFinite(extracted.bonusAnnual)) { draft.bonusAnnual = extracted.bonusAnnual; filled.push('年终奖') }
-    if (typeof extracted.signOnBonus === 'number' && Number.isFinite(extracted.signOnBonus)) { draft.signOnBonus = extracted.signOnBonus; filled.push('签字费') }
-    if (typeof extracted.signOnYears === 'number' && Number.isFinite(extracted.signOnYears)) { draft.signOnYears = extracted.signOnYears }
-    if (typeof extracted.equityAnnual === 'number' && Number.isFinite(extracted.equityAnnual)) { draft.equityAnnual = extracted.equityAnnual; filled.push('股票/期权') }
+    if (typeof extracted.signOnBonus === 'number' && Number.isFinite(extracted.signOnBonus)) { draft.signOnBonus = extracted.signOnBonus; moreCompOpen.value = true; filled.push('签字费') }
+    if (typeof extracted.signOnYears === 'number' && Number.isFinite(extracted.signOnYears)) { draft.signOnYears = extracted.signOnYears; moreCompOpen.value = true }
+    if (typeof extracted.equityAnnual === 'number' && Number.isFinite(extracted.equityAnnual)) { draft.equityAnnual = extracted.equityAnnual; moreCompOpen.value = true; filled.push('股票/期权') }
     if (typeof extracted.subsidyMonthly === 'number' && Number.isFinite(extracted.subsidyMonthly)) { draft.subsidyMonthly = extracted.subsidyMonthly; filled.push('月均补贴') }
-    if (typeof extracted.insuranceRate === 'number' && Number.isFinite(extracted.insuranceRate)) { draft.insuranceRate = extracted.insuranceRate; filled.push('五险一金') }
-    if (typeof extracted.probationRate === 'number' && Number.isFinite(extracted.probationRate)) { draft.probationRate = extracted.probationRate; filled.push('试用期比例') }
+    if (typeof extracted.insuranceRate === 'number' && Number.isFinite(extracted.insuranceRate)) { draft.insuranceRate = extracted.insuranceRate; moreCompOpen.value = true; filled.push('五险一金') }
+    if (typeof extracted.probationRate === 'number' && Number.isFinite(extracted.probationRate)) { draft.probationRate = extracted.probationRate; moreCompOpen.value = true; filled.push('试用期比例') }
     if (extracted.workSchedule?.trim()) { draft.workSchedule = extracted.workSchedule.trim(); filled.push('工作制') }
     if (extracted.deadline?.trim()) { draft.deadline = extracted.deadline.trim(); filled.push('截止日') }
-    if (extracted.pros?.trim()) { draft.pros = extracted.pros.trim(); filled.push('亮点') }
-    if (extracted.cons?.trim()) { draft.cons = extracted.cons.trim(); filled.push('顾虑') }
+    if (extracted.pros?.trim()) { draft.pros = extracted.pros.trim(); subjectiveOpen.value = true; filled.push('亮点') }
+    if (extracted.cons?.trim()) { draft.cons = extracted.cons.trim(); subjectiveOpen.value = true; filled.push('顾虑') }
     if (extracted.notes?.trim()) { draft.notes = extracted.notes.trim(); filled.push('备注') }
     aiWarnings.value = (extracted.warnings || []).filter(Boolean)
     aiSummary.value = filled.length
@@ -331,7 +380,9 @@ function openCreate(seed?: Partial<OfferRecord>) {
     city: seed?.scores?.city ?? 7,
     team: seed?.scores?.team ?? 7,
   }
-  resetAiPanel(true)
+  resetAiPanel(false)
+  moreCompOpen.value = hasExtraCompensation(draft)
+  subjectiveOpen.value = hasCustomSubjective(draft)
   if (!store.mailInbox.value.messages.length) void store.refreshMailInbox()
   error.value = ''
   modalError.value = ''
@@ -352,6 +403,8 @@ function openEdit(offer: OfferRecord) {
   Object.assign(draft, createEmptyOffer(offer))
   draft.scores = { ...offer.scores }
   resetAiPanel(false)
+  moreCompOpen.value = hasExtraCompensation(draft)
+  subjectiveOpen.value = hasCustomSubjective(draft)
   if (!store.mailInbox.value.messages.length) void store.refreshMailInbox()
   error.value = ''
   modalError.value = ''
@@ -371,6 +424,30 @@ function onSelectApplication(applicationId: string) {
 async function saveDraft() {
   if (!draft.company.trim()) {
     modalError.value = '请填写公司名称'
+    return
+  }
+  if (!Number.isFinite(Number(draft.baseMonthly)) || Number(draft.baseMonthly) < 0) {
+    modalError.value = '月薪不能为负数'
+    return
+  }
+  if (!Number.isFinite(Number(draft.months)) || Number(draft.months) < 1 || Number(draft.months) > 36) {
+    modalError.value = '薪资月数需在 1–36 之间'
+    return
+  }
+  if (Number(draft.bonusAnnual) < 0 || Number(draft.subsidyMonthly) < 0 || Number(draft.signOnBonus) < 0 || Number(draft.equityAnnual) < 0) {
+    modalError.value = '奖金、补贴、签字费与股票金额不能为负数'
+    return
+  }
+  if (Number(draft.insuranceRate) < 0 || Number(draft.insuranceRate) > 45) {
+    modalError.value = '五险一金比例需在 0–45% 之间'
+    return
+  }
+  if (Number(draft.probationRate) < 50 || Number(draft.probationRate) > 100) {
+    modalError.value = '试用期薪资比例需在 50–100% 之间'
+    return
+  }
+  if (!Number.isFinite(Number(draft.signOnYears)) || Number(draft.signOnYears) < 1 || Number(draft.signOnYears) > 10) {
+    modalError.value = '签字费分摊年数需在 1–10 年之间'
     return
   }
   modalError.value = ''
@@ -542,23 +619,23 @@ onActivated(() => {
       <div class="weights-grid">
         <label class="weight-item">
           <div><span>总包薪酬</span><strong>{{ normalizedWeights.compensation }}%</strong></div>
-          <input v-model.number="weights.compensation" type="range" min="0" max="100" step="5" @change="saveWeights" />
+          <input v-model.number="weights.compensation" type="range" min="0" max="100" step="1" @change="saveWeights" />
         </label>
         <label class="weight-item">
           <div><span>成长空间</span><strong>{{ normalizedWeights.growth }}%</strong></div>
-          <input v-model.number="weights.growth" type="range" min="0" max="100" step="5" @change="saveWeights" />
+          <input v-model.number="weights.growth" type="range" min="0" max="100" step="1" @change="saveWeights" />
         </label>
         <label class="weight-item">
           <div><span>WLB / 作息</span><strong>{{ normalizedWeights.wlb }}%</strong></div>
-          <input v-model.number="weights.wlb" type="range" min="0" max="100" step="5" @change="saveWeights" />
+          <input v-model.number="weights.wlb" type="range" min="0" max="100" step="1" @change="saveWeights" />
         </label>
         <label class="weight-item">
           <div><span>城市与生活</span><strong>{{ normalizedWeights.city }}%</strong></div>
-          <input v-model.number="weights.city" type="range" min="0" max="100" step="5" @change="saveWeights" />
+          <input v-model.number="weights.city" type="range" min="0" max="100" step="1" @change="saveWeights" />
         </label>
         <label class="weight-item">
           <div><span>团队氛围</span><strong>{{ normalizedWeights.team }}%</strong></div>
-          <input v-model.number="weights.team" type="range" min="0" max="100" step="5" @change="saveWeights" />
+          <input v-model.number="weights.team" type="range" min="0" max="100" step="1" @change="saveWeights" />
         </label>
       </div>
     </section>
@@ -727,31 +804,31 @@ onActivated(() => {
                   {{ formatWan(comparedMetrics.get(offer.id)?.fixedAnnual || 0) }}
                 </td>
               </tr>
-              <tr>
+              <tr v-if="matrixHasBonus">
                 <th>额外年终 / 绩效奖</th>
                 <td v-for="offer in selectedOffers" :key="offer.id" class="num-cell">
                   {{ offer.bonusAnnual ? formatWan(offer.bonusAnnual) : '—' }}
                 </td>
               </tr>
-              <tr>
+              <tr v-if="matrixHasSubsidy">
                 <th>年化补贴（房/餐/交）</th>
                 <td v-for="offer in selectedOffers" :key="offer.id" class="num-cell">
                   {{ comparedMetrics.get(offer.id)?.subsidyAnnual ? `${formatWan(comparedMetrics.get(offer.id)!.subsidyAnnual)}（${formatRmb(offer.subsidyMonthly)}/月）` : '—' }}
                 </td>
               </tr>
-              <tr>
+              <tr v-if="matrixHasSignOn">
                 <th>签字费</th>
                 <td v-for="offer in selectedOffers" :key="offer.id" class="num-cell">
                   {{ offer.signOnBonus ? `${formatWan(offer.signOnBonus)}（分 ${offer.signOnYears} 年）` : '—' }}
                 </td>
               </tr>
-              <tr>
+              <tr v-if="matrixHasEquity">
                 <th>股票 / 期权（年化）</th>
                 <td v-for="offer in selectedOffers" :key="offer.id" class="num-cell">
                   {{ offer.equityAnnual ? `${formatWan(offer.equityAnnual)} / 年` : '—' }}
                 </td>
               </tr>
-              <tr class="highlight-row">
+              <tr v-if="matrixShowFirstYear" class="highlight-row">
                 <th>首年总包</th>
                 <td
                   v-for="offer in selectedOffers"
@@ -799,7 +876,7 @@ onActivated(() => {
                   </small>
                 </td>
               </tr>
-              <tr>
+              <tr v-if="matrixHasHourly">
                 <th>折算时薪（估算）</th>
                 <td
                   v-for="offer in selectedOffers"
@@ -810,7 +887,7 @@ onActivated(() => {
                   {{ comparedMetrics.get(offer.id)?.estimatedHourlyNet ? `${comparedMetrics.get(offer.id)!.estimatedHourlyNet} 元/时` : '—（填写工作制可算）' }}
                 </td>
               </tr>
-              <tr>
+              <tr v-if="matrixHasProbationDiscount">
                 <th>试用期打折影响（按6个月）</th>
                 <td v-for="offer in selectedOffers" :key="offer.id" class="num-cell">
                   {{ offer.probationRate < 100 ? `少拿约 ${formatRmb(comparedMetrics.get(offer.id)?.probationLossEstimate || 0)}（${offer.probationRate}%）` : '不打折（100%）' }}
@@ -825,10 +902,6 @@ onActivated(() => {
               <tr>
                 <th>工作制</th>
                 <td v-for="offer in selectedOffers" :key="offer.id">{{ offer.workSchedule || '—' }}</td>
-              </tr>
-              <tr>
-                <th>试用期薪资</th>
-                <td v-for="offer in selectedOffers" :key="offer.id" class="num-cell">{{ offer.probationRate }}%</td>
               </tr>
               <tr>
                 <th>答复截止日</th>
@@ -905,19 +978,21 @@ onActivated(() => {
                 </td>
               </tr>
 
-              <tr class="group-row"><td :colspan="selectedOffers.length + 1">定性备忘</td></tr>
-              <tr>
-                <th>核心亮点</th>
-                <td v-for="offer in selectedOffers" :key="offer.id" class="text-cell">{{ offer.pros || '—' }}</td>
-              </tr>
-              <tr>
-                <th>主要顾虑</th>
-                <td v-for="offer in selectedOffers" :key="offer.id" class="text-cell">{{ offer.cons || '—' }}</td>
-              </tr>
-              <tr>
-                <th>补充备注</th>
-                <td v-for="offer in selectedOffers" :key="offer.id" class="text-cell">{{ offer.notes || '—' }}</td>
-              </tr>
+              <template v-if="matrixHasQualitative">
+                <tr class="group-row"><td :colspan="selectedOffers.length + 1">定性备忘</td></tr>
+                <tr v-if="matrixHasPros">
+                  <th>核心亮点</th>
+                  <td v-for="offer in selectedOffers" :key="offer.id" class="text-cell">{{ offer.pros || '—' }}</td>
+                </tr>
+                <tr v-if="matrixHasCons">
+                  <th>主要顾虑</th>
+                  <td v-for="offer in selectedOffers" :key="offer.id" class="text-cell">{{ offer.cons || '—' }}</td>
+                </tr>
+                <tr v-if="matrixHasNotes">
+                  <th>补充备注</th>
+                  <td v-for="offer in selectedOffers" :key="offer.id" class="text-cell">{{ offer.notes || '—' }}</td>
+                </tr>
+              </template>
             </tbody>
           </table>
         </div>
@@ -935,18 +1010,18 @@ onActivated(() => {
 
     <Teleport to="body">
       <EditorDialog v-if="editorOpen" backdrop-class="edit-backdrop" labelled-by="offer-editor-title" @dismiss="editorOpen = false">
-        <form class="offer-editor-modal edit-modal" @submit.prevent="saveDraft">
+        <form class="offer-editor-modal edit-modal" novalidate @submit.prevent="saveDraft">
           <button type="button" class="modal-close icon-button" aria-label="关闭 Offer 编辑窗" title="关闭" @click="editorOpen = false">
             <AppIcon name="close" :size="16" />
           </button>
           <header class="editor-head">
             <h2 id="offer-editor-title">{{ editingId ? '编辑 Offer 方案' : '新增 Offer 方案' }}</h2>
-            <p>实时换算首年总包、年均总包与税后估算，所有金额单位均为人民币（元）。</p>
+            <p>填写核心薪资即可实时换算年包与税后估算，金额支持任意数值或小幅微调。</p>
           </header>
 
-          <div class="live-preview-bar">
+          <div class="live-preview-bar" :class="{ 'is-four': draftHasMultiYearSignOn }">
             <div><span>固定年薪</span><strong>{{ formatWan(draftMetrics.fixedAnnual) }}</strong></div>
-            <div><span>首年总包</span><strong>{{ formatWan(draftMetrics.firstYearTotal) }}</strong></div>
+            <div v-if="draftHasMultiYearSignOn"><span>首年总包</span><strong>{{ formatWan(draftMetrics.firstYearTotal) }}</strong></div>
             <div><span>年均总包</span><strong>{{ formatWan(draftMetrics.annualAverageTotal) }}</strong></div>
             <div><span>税后估算</span><strong>{{ formatWan(draftMetrics.estimatedAfterTaxAnnual) }}</strong></div>
           </div>
@@ -973,7 +1048,7 @@ onActivated(() => {
                     v-model="offerSourceText"
                     rows="3"
                     maxlength="100000"
-                    placeholder="粘贴录用邮件、意向书或 HR 谈薪聊天记录，AI 将自动提取公司、岗位、薪资、签字费、补贴、截止日期等字段……"
+                    placeholder="粘贴录用邮件、意向书或 HR 谈薪聊天记录，AI 将自动提取公司、岗位、薪资、补贴、截止日期等字段……"
                   ></textarea>
                 </label>
                 <div class="offer-ai-actions">
@@ -1009,19 +1084,15 @@ onActivated(() => {
                 </label>
                 <label>
                   <span>岗位名称</span>
-                  <input v-model.trim="draft.position" maxlength="160" placeholder="如：前端开发工程师" />
+                  <input v-model.trim="draft.position" maxlength="160" placeholder="如：后端开发工程师" />
                 </label>
                 <label>
                   <span>工作城市</span>
                   <input v-model.trim="draft.city" maxlength="80" placeholder="如：上海" />
                 </label>
                 <label>
-                  <span>决策状态</span>
-                  <BaseSelect v-model="draft.decisionStatus" :options="decisionOptions" />
-                </label>
-                <label>
                   <span>工作制</span>
-                  <input v-model.trim="draft.workSchedule" list="work-schedule-list" maxlength="60" placeholder="965" />
+                  <input v-model.trim="draft.workSchedule" list="work-schedule-list" maxlength="60" placeholder="如：965 / 大小周" />
                   <datalist id="work-schedule-list">
                     <option v-for="item in scheduleSuggestions" :key="item" :value="item" />
                   </datalist>
@@ -1030,90 +1101,118 @@ onActivated(() => {
                   <span>答复截止日（DDL）</span>
                   <input v-model="draft.deadline" type="date" />
                 </label>
+                <label>
+                  <span>决策状态</span>
+                  <BaseSelect v-model="draft.decisionStatus" :options="decisionOptions" />
+                </label>
               </div>
             </fieldset>
 
             <fieldset class="editor-group">
-              <legend>薪酬构成（元）</legend>
-              <div class="form-grid form-grid-3">
+              <legend>核心薪酬（元）</legend>
+              <div class="form-grid">
                 <label>
                   <span>月薪 Base（元/月）</span>
-                  <input v-model.number="draft.baseMonthly" type="number" min="0" max="10000000" step="500" />
+                  <input v-model.number="draft.baseMonthly" type="number" min="0" max="10000000" step="100" placeholder="如：15000" />
                 </label>
                 <label>
                   <span>薪资月数</span>
-                  <input v-model.number="draft.months" type="number" min="1" max="36" step="0.5" />
+                  <input v-model.number="draft.months" type="number" min="1" max="36" step="0.1" placeholder="如：14" />
                 </label>
                 <label>
-                  <span>额外年终奖（元/年）</span>
-                  <input v-model.number="draft.bonusAnnual" type="number" min="0" max="50000000" step="1000" />
-                </label>
-                <label>
-                  <span>签字费总额（元）</span>
-                  <input v-model.number="draft.signOnBonus" type="number" min="0" max="50000000" step="1000" />
-                </label>
-                <label>
-                  <span>签字费分摊年数</span>
-                  <input v-model.number="draft.signOnYears" type="number" min="1" max="10" step="1" />
-                </label>
-                <label>
-                  <span>股票/期权（元/年）</span>
-                  <input v-model.number="draft.equityAnnual" type="number" min="0" max="50000000" step="1000" />
+                  <span>额外年终 / 奖金（元/年）</span>
+                  <input v-model.number="draft.bonusAnnual" type="number" min="0" max="50000000" step="100" placeholder="无额外年终填 0" />
                 </label>
                 <label>
                   <span>月均补贴（元/月）</span>
-                  <input v-model.number="draft.subsidyMonthly" type="number" min="0" max="500000" step="100" />
-                </label>
-                <label>
-                  <span>五险一金比例（%）</span>
-                  <input v-model.number="draft.insuranceRate" type="number" min="0" max="45" step="0.5" />
-                </label>
-                <label>
-                  <span>试用期薪资（%）</span>
-                  <input v-model.number="draft.probationRate" type="number" min="50" max="100" step="5" />
+                  <input v-model.number="draft.subsidyMonthly" type="number" min="0" max="500000" step="50" placeholder="房补 / 餐补 / 交通补" />
                 </label>
               </div>
             </fieldset>
 
             <fieldset class="editor-group">
-              <legend>主观维度打分（1–10 分）</legend>
-              <div class="score-sliders">
-                <label class="score-slider">
-                  <div><span>成长空间与技术平台</span><strong>{{ draft.scores.growth }} 分</strong></div>
-                  <input v-model.number="draft.scores.growth" type="range" min="1" max="10" step="1" />
-                </label>
-                <label class="score-slider">
-                  <div><span>WLB / 作息满意度</span><strong>{{ draft.scores.wlb }} 分</strong></div>
-                  <input v-model.number="draft.scores.wlb" type="range" min="1" max="10" step="1" />
-                </label>
-                <label class="score-slider">
-                  <div><span>城市与通勤生活</span><strong>{{ draft.scores.city }} 分</strong></div>
-                  <input v-model.number="draft.scores.city" type="range" min="1" max="10" step="1" />
-                </label>
-                <label class="score-slider">
-                  <div><span>团队氛围与导师印象</span><strong>{{ draft.scores.team }} 分</strong></div>
-                  <input v-model.number="draft.scores.team" type="range" min="1" max="10" step="1" />
-                </label>
-              </div>
-            </fieldset>
-
-            <fieldset class="editor-group">
-              <legend>优缺点与备注</legend>
+              <legend>备注</legend>
               <div class="form-grid">
-                <label>
-                  <span>核心亮点</span>
-                  <textarea v-model.trim="draft.pros" rows="2" maxlength="1000" placeholder="例如：核心业务线、全额公积金、导师带教"></textarea>
-                </label>
-                <label>
-                  <span>主要顾虑</span>
-                  <textarea v-model.trim="draft.cons" rows="2" maxlength="1000" placeholder="例如：加班偏多、通勤时间长、毁约金较高"></textarea>
-                </label>
                 <label class="span-2">
-                  <span>补充备注（如三方协议、入职时间、谈薪空间）</span>
-                  <textarea v-model.trim="draft.notes" rows="2" maxlength="2000" placeholder="记录其他关键条款"></textarea>
+                  <span>补充备注（可选）</span>
+                  <textarea v-model.trim="draft.notes" rows="2" maxlength="2000" placeholder="记录亮点、顾虑、入职时间、三方协议或谈薪空间"></textarea>
                 </label>
               </div>
             </fieldset>
+
+            <section class="collapsible-section">
+              <button type="button" class="collapsible-trigger" :aria-expanded="moreCompOpen" @click="moreCompOpen = !moreCompOpen">
+                <span class="collapsible-copy">
+                  <strong>更多薪酬与条款</strong>
+                  <small>{{ moreCompSummary }}</small>
+                </span>
+                <span class="collapsible-action">{{ moreCompOpen ? '收起' : '展开' }}</span>
+              </button>
+              <div v-if="moreCompOpen" class="collapsible-body">
+                <div class="form-grid form-grid-3">
+                  <label>
+                    <span>签字费总额（元）</span>
+                    <input v-model.number="draft.signOnBonus" type="number" min="0" max="50000000" step="100" />
+                  </label>
+                  <label>
+                    <span>签字费分摊年数</span>
+                    <input v-model.number="draft.signOnYears" type="number" min="1" max="10" step="1" />
+                  </label>
+                  <label>
+                    <span>股票 / 期权（元/年）</span>
+                    <input v-model.number="draft.equityAnnual" type="number" min="0" max="50000000" step="100" />
+                  </label>
+                  <label>
+                    <span>五险一金比例（%）</span>
+                    <input v-model.number="draft.insuranceRate" type="number" min="0" max="45" step="0.1" />
+                  </label>
+                  <label>
+                    <span>试用期薪资（%）</span>
+                    <input v-model.number="draft.probationRate" type="number" min="50" max="100" step="1" />
+                  </label>
+                </div>
+              </div>
+            </section>
+
+            <section class="collapsible-section">
+              <button type="button" class="collapsible-trigger" :aria-expanded="subjectiveOpen" @click="subjectiveOpen = !subjectiveOpen">
+                <span class="collapsible-copy">
+                  <strong>主观打分与优缺点</strong>
+                  <small>{{ subjectiveSummary }}</small>
+                </span>
+                <span class="collapsible-action">{{ subjectiveOpen ? '收起' : '展开' }}</span>
+              </button>
+              <div v-if="subjectiveOpen" class="collapsible-body">
+                <div class="score-sliders">
+                  <label class="score-slider">
+                    <div><span>成长空间与技术平台</span><strong>{{ draft.scores.growth }} 分</strong></div>
+                    <input v-model.number="draft.scores.growth" type="range" min="1" max="10" step="1" />
+                  </label>
+                  <label class="score-slider">
+                    <div><span>WLB / 作息满意度</span><strong>{{ draft.scores.wlb }} 分</strong></div>
+                    <input v-model.number="draft.scores.wlb" type="range" min="1" max="10" step="1" />
+                  </label>
+                  <label class="score-slider">
+                    <div><span>城市与通勤生活</span><strong>{{ draft.scores.city }} 分</strong></div>
+                    <input v-model.number="draft.scores.city" type="range" min="1" max="10" step="1" />
+                  </label>
+                  <label class="score-slider">
+                    <div><span>团队氛围与导师印象</span><strong>{{ draft.scores.team }} 分</strong></div>
+                    <input v-model.number="draft.scores.team" type="range" min="1" max="10" step="1" />
+                  </label>
+                </div>
+                <div class="form-grid">
+                  <label>
+                    <span>核心亮点</span>
+                    <textarea v-model.trim="draft.pros" rows="2" maxlength="1000" placeholder="例如：核心业务线、全额公积金、导师带教"></textarea>
+                  </label>
+                  <label>
+                    <span>主要顾虑</span>
+                    <textarea v-model.trim="draft.cons" rows="2" maxlength="1000" placeholder="例如：加班偏多、通勤时间长、毁约金较高"></textarea>
+                  </label>
+                </div>
+              </div>
+            </section>
           </div>
 
           <p v-if="modalError" class="danger modal-inline-error" data-inline-feedback role="alert">{{ modalError }}</p>
@@ -1691,12 +1790,15 @@ onActivated(() => {
 }
 .live-preview-bar {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 8px;
   padding: 10px 12px;
   border: 1px solid var(--color-border);
   border-radius: var(--radius-md);
   background: var(--color-surface-subtle);
+}
+.live-preview-bar.is-four {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
 }
 .live-preview-bar > div {
   display: grid;
@@ -1841,6 +1943,65 @@ onActivated(() => {
   width: 100%;
   min-width: 0;
 }
+.collapsible-section {
+  display: grid;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-subtle);
+  overflow: hidden;
+}
+.collapsible-trigger {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  padding: 11px 14px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--color-foreground);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+}
+.collapsible-trigger:hover {
+  background: var(--color-surface-hover);
+}
+.collapsible-copy {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.collapsible-copy strong {
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--color-foreground);
+}
+.collapsible-copy small {
+  font-size: 12px;
+  color: var(--color-muted-foreground);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.collapsible-action {
+  flex: none;
+  padding: 3px 9px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-card);
+  color: var(--color-muted-foreground);
+  font-size: 12px;
+  font-weight: 500;
+}
+.collapsible-body {
+  display: grid;
+  gap: 12px;
+  padding: 12px 14px 14px;
+  border-top: 1px solid var(--color-border);
+  background: var(--color-card);
+}
 .score-sliders {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1972,7 +2133,8 @@ onActivated(() => {
   .score-sliders {
     grid-template-columns: 1fr;
   }
-  .live-preview-bar {
+  .live-preview-bar,
+  .live-preview-bar.is-four {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .offer-editor-modal {
